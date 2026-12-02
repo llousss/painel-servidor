@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>{% block titulo %}Painel do servidor{% endblock %}</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='logo-32.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='painel.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='painel-usuarios.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='painel-operacao.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='painel-sessoes.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='painel-whatsapp.css') }}">
+</head>
+<body{% if usuario %} class="perfil-{{ usuario.perfil }}"{% endif %}>
+{% block corpo %}{% endblock %}
+</body>
+</html>

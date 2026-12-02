@@ -1,0 +1,228 @@
+{
+  "servidor": {
+    "raiz": "C:\\Servicos",
+    "legado": "C:\\Programas",
+    "python": "C:\\Program Files\\Python313\\python.exe",
+    "node": "C:\\Program Files\\nodejs\\node.exe",
+    "npm": "C:\\Program Files\\nodejs\\npm.cmd",
+    "github": "https://github.com/empresa",
+    "manter_builds": 10,
+    "reinicio_diario": "05:00",
+    "firewall_portas_extras": [
+      22
+    ]
+  },
+  "alertas": {
+    "enviar_email": false,
+    "carencia_min": 3,
+    "lembrete_horas": 6,
+    "disco_min_gb": 10,
+    "ram_max_pct": 95,
+    "ram_carencia_min": 10,
+    "reinicios_24h": 3,
+    "erros_no_log": true,
+    "token_dias": 15
+  },
+  "backup": {
+    "ativo": true,
+    "destino": "",
+    "horario": "02:00",
+    "manter": 14,
+    "manter_local": 3,
+    "max_mb_arquivo": 500,
+    "ignorar": []
+  },
+  "relatorio": {
+    "ativo": true,
+    "dia_semana": 1,
+    "horario": "07:30"
+  },
+  "homologacao": {
+    "observar_s": 60,
+    "max_mb_arquivo": 200
+  },
+  "servicos": [
+    {
+      "id": "cadastro-nf",
+      "nome": "Cadastro de NF",
+      "repo": "cadastro-nf",
+      "subdir": "app",
+      "tipo": "python",
+      "comando": "app.py",
+      "porta": 8005,
+      "porta_teste": 18005,
+      "health": {
+        "caminho": "/",
+        "intervalo": 30
+      },
+      "pip": [
+        "-r requirements.txt"
+      ],
+      "legado": "CADASTRO-NF\\app",
+      "copiar": [
+        ".env",
+        "credenciais.json"
+      ],
+      "config_comum": true,
+      "bat": "EXEC-CADASTRO-NF.bat"
+    },
+    {
+      "id": "rota-backend",
+      "nome": "Rota (API)",
+      "repo": "rota",
+      "subdir": "backend",
+      "tipo": "node",
+      "comando": "server.js",
+      "porta": 8012,
+      "porta_teste": 18012,
+      "health": {
+        "caminho": "/api/health",
+        "intervalo": 30
+      },
+      "npm": [
+        "ci"
+      ],
+      "legado": "Rota\backend",
+      "copiar": [
+        ".env",
+        "solicitacoes.db",
+        "uploads"
+      ],
+      "copiar_na_troca": [
+        "solicitacoes.db",
+        "uploads"
+      ],
+      "bat": "EXEC-ROTA-BACKEND.bat",
+      "critico": true
+    },
+    {
+      "id": "rota-frontend",
+      "nome": "Rota (site)",
+      "repo": "rota",
+      "subdir": "frontend",
+      "tipo": "node",
+      "comando": "node_modules/vite/bin/vite.js preview --host 0.0.0.0 --strictPort --port {PORTA}",
+      "porta": 8013,
+      "porta_teste": 18013,
+      "health": {
+        "caminho": "/",
+        "intervalo": 30
+      },
+      "npm": [
+        "ci",
+        "run build"
+      ],
+      "build_env_teste": {
+        "VITE_API_URL": "http://localhost:18012/api"
+      },
+      "legado": "Rota\frontend",
+      "copiar": [],
+      "bat": "EXEC-ROTA-FRONTEND.bat",
+      "critico": true
+    },
+    {
+      "id": "aviso-chegada",
+      "nome": "Auditoria do aviso de chegada",
+      "repo": "aviso-chegada",
+      "subdir": "painel",
+      "tipo": "python",
+      "comando": "app.py",
+      "porta": 8014,
+      "porta_teste": 18014,
+      "endereco": "veiculos.transportadora.exemplo",
+      "health": {
+        "caminho": "/static/logo-32.png",
+        "intervalo": 30
+      },
+      "sessoes": {
+        "caminho": "/_painel/sessoes"
+      },
+      "pip": [
+        "-r requirements.txt"
+      ],
+      "copiar": [],
+      "config_comum": true,
+      "usuarios": {
+        "comando": "usuarios.py",
+        "senha_min": 10,
+        "texto": "Login em minúsculas. Trocar a senha, desativar ou remover tira a pessoa do painel na hora, sem reiniciar."
+      },
+      "observacao": "Painel só leitura. DB_* vêm do config-comum.env; o .env da pasta só tem SECRET_KEY."
+    },
+    {
+      "id": "wpp-gateway",
+      "nome": "Gateway de WhatsApp",
+      "repo": "wpp-gateway",
+      "tipo": "python",
+      "comando": "app.py",
+      "porta": 8016,
+      "porta_teste": 18016,
+      "health": {
+        "caminho": "/saude",
+        "intervalo": 30
+      },
+      "pip": [
+        "-r requirements.txt"
+      ],
+      "env_teste": {
+        "DRY_RUN": "1"
+      },
+      "copiar": [],
+      "copiar_na_troca": [
+        "eventos.db"
+      ],
+      "critico": true,
+      "observacao": "Só escuta em 127.0.0.1; a aba WhatsApp do painel usa a API interna com WPP_PAINEL_TOKEN. Em teste roda com DRY_RUN=1: não envia mensagens."
+    },
+    {
+      "id": "painel",
+      "nome": "Painel gerenciador",
+      "repo": "painel-servidor",
+      "caminho": "C:\\Servicos\\infra",
+      "subdir": "painel",
+      "tipo": "python",
+      "comando": "app.py",
+      "porta": 8099,
+      "porta_teste": 18099,
+      "health": {
+        "caminho": "/static/logo-32.png",
+        "intervalo": 30
+      },
+      "pip": [
+        "-r requirements.txt"
+      ],
+      "copiar": [],
+      "painel": true,
+      "observacao": "Código neste repositório (infra). .env em C:\\Servicos\\infra\\painel\\.env."
+    }
+  ],
+  "externos": [
+    {
+      "id": "servidor-externo",
+      "nome": "Serviço de outro fornecedor",
+      "servico_windows": "ServidorExternoServico",
+      "observacao": "Instalado por outro fornecedor: o painel só mostra se está de pé."
+    }
+  ],
+  "erp_web": [
+    {
+      "id": "cadastro-nf-erpweb",
+      "nome": "Cadastro de NF (ERP web)",
+      "repo": "cadastro-nf",
+      "build": "app/build_erp_web.ps1",
+      "venv": "app/.venv",
+      "requisitos": [
+        "-r app/requirements-build.txt"
+      ],
+      "saida": "app\\dist\\erp-web\\CADASTRO-NF",
+      "observacao": "Extrair o zip dentro da pasta comum do ERP web (onde ficam o config-comum.env e o credenciais.json) e apontar o atalho para o .exe novo; nada é copiado."
+    },
+    {
+      "id": "relatorio-erpweb",
+      "nome": "Relatório (ERP web)",
+      "repo": "relatorio",
+      "build": "gerar_aplicativo.bat",
+      "pendente": "Ainda não dá para gerar pelo painel: o build precisa de arquivos que não estão no repositório."
+    }
+  ]
+}

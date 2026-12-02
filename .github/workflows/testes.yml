@@ -1,0 +1,33 @@
+# Testes automáticos a cada push na main e em todo pull request.
+# O painel lê este resultado (ci.py) e avisa antes de instalar uma versão com teste vermelho.
+name: testes
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  testes:
+    runs-on: windows-latest   # mesmo sistema do servidor (os testes chamam powershell.exe e git)
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'   # o do servidor (C:\Program Files\Python313)
+          cache: pip
+          cache-dependency-path: painel/requirements.txt
+      - name: Dependências (mesmas versões do servidor)
+        run: python -m pip install -r painel/requirements.txt -c constraints.txt
+      - name: Testes
+        # cmd, não o pwsh padrão: o PSModulePath do PowerShell 7 quebra o powershell.exe 5.1 que os
+        # testes chamam (Get-FileHash "não reconhecido"), como no servidor.
+        shell: cmd
+        run: python -m unittest discover -s tests -v

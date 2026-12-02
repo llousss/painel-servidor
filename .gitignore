@@ -1,0 +1,21 @@
+# Credenciais e configuração real (config-comum.env é o arquivo comum dos sistemas; nunca no git)
+.env
+.env.*
+!.env.example
+*.env
+credenciais*.json
+
+# Bancos, logs e backups gerados pelo painel
+*.db
+*.db-*
+*.sqlite*
+*.log
+backup*/
+*.zip
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/

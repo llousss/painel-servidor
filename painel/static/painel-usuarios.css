@@ -1,0 +1,15 @@
+/* Diálogo de usuários de um sistema (painel-usuarios.js). */
+.usuarios-modal { width: min(860px, calc(100% - 32px)); }
+.usuarios-topo { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.usuarios-topo h2 { margin-bottom: 0; }
+.usuarios-form { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--borda); border-radius: 10px; background: var(--superficie-3); }
+.usuarios-form h3 { margin: 0 0 4px; font-size: 14px; }
+.usuarios-form .modal-botoes { margin-top: 12px; }
+.usuarios-acoes { white-space: nowrap; text-align: right; }
+.usuarios-acoes .btn { padding: 3px 9px; font-size: 12px; }
+@media (max-width: 700px) {
+  .usuarios-modal .tabela thead { display: none; }
+  .usuarios-modal .tabela tr { display: grid; grid-template-columns: 1fr auto; padding: 6px 0; border-bottom: 1px solid var(--borda); }
+  .usuarios-modal .tabela td { border: 0; padding: 2px 4px; }
+  .usuarios-acoes { grid-column: 1 / -1; text-align: left; white-space: normal; }
+}

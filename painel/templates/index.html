@@ -1,0 +1,508 @@
+{% extends 'base.html' %}
+{% block corpo %}
+<header class="topo">
+  <div class="topo-linha">
+    <div class="marca">
+      <img class="marca-icone" src="{{ url_for('static', filename='logo-96.png') }}" alt="" aria-hidden="true">
+      <div class="marca-texto">
+        <div class="marca-titulo">Painel do servidor</div>
+        <div class="marca-sub" id="servidor-nome">Transportadora</div>
+      </div>
+    </div>
+    <div class="topo-chips">
+      <span id="boot" class="selo" hidden></span>
+      <span id="token" class="selo" hidden></span>
+    </div>
+    <div class="topo-acoes">
+      <button id="btn-verificar" class="btn" title="Buscar agora a última versão de todos os repositórios no GitHub"><span class="so-largo">Verificar </span>GitHub</button>
+      <div class="menu">
+        <button id="btn-menu" class="btn icone" aria-haspopup="true" aria-expanded="false" title="Mais opções">⋯</button>
+        <div id="menu-lista" class="menu-lista cartao" hidden>
+          {% if usuario %}<div class="menu-quem"><strong>{{ usuario.nome }}</strong><span class="suave">{{ usuario.login }} · {{ nomes_perfil[usuario.perfil] }}</span></div>{% endif %}
+          <button id="btn-minha-senha" class="menu-item">Minha senha</button>
+          <button id="btn-usuarios-painel" class="menu-item so-admin">Usuários do painel</button>
+          <button id="btn-reiniciar-painel" class="menu-item so-admin" hidden>Reiniciar painel</button>
+          <form method="post" action="{{ url_for('logout') }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <button class="menu-item">Sair</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="medidores" id="medidores" aria-label="Uso da máquina"></div>
+</header>
+<nav class="abas-barra">
+  <div class="abas" role="tablist">
+    <button class="aba ativa" data-aba="sistemas" role="tab">Visão geral</button>
+    <button class="aba" data-aba="tarefas" role="tab">Tarefas <span id="n-tarefas" class="contador" hidden></span></button>
+    <button class="aba" data-aba="builds" role="tab">Builds ERP web</button>
+    <button class="aba" data-aba="sql" role="tab">SQL <span id="n-sql" class="contador" hidden></span></button>
+    <button class="aba" data-aba="operacao" role="tab">Operação <span id="n-operacao" class="contador" hidden></span></button>
+    <button class="aba" data-aba="whatsapp" role="tab">WhatsApp <span id="n-whatsapp" class="contador" hidden></span></button>
+    <button class="aba so-operador" data-aba="usuarios" role="tab">Usuários ativos <span id="n-usuarios" class="contador" hidden></span></button>
+  </div>
+</nav>
+
+<div id="faixa-tarefa" class="faixa" hidden></div>
+
+<main>
+  <section id="aba-sistemas" class="painel-aba">
+    <div id="resumo" class="resumo"></div>
+    <div id="atencao" class="cartao atencao" hidden></div>
+
+    <div class="barra-filtros">
+      <div class="chips" role="group" aria-label="Filtrar sistemas">
+        <button class="chip ativo" data-filtro="todos">Todos</button>
+        <button class="chip" data-filtro="atencao">Precisam de atenção</button>
+        <button class="chip" data-filtro="atualizacao">Com atualização</button>
+        <button class="chip" data-filtro="criticos">Críticos</button>
+      </div>
+      <input id="busca" type="search" placeholder="Buscar sistema…" aria-label="Buscar sistema" autocomplete="off">
+    </div>
+
+    <div id="grupos"></div>
+    <p id="atualizado" class="suave rodape"></p>
+  </section>
+
+  <section id="aba-tarefas" class="painel-aba" hidden>
+    <div class="duas-colunas">
+      <div class="cartao">
+        <div class="cartao-topo topo-historico"><h2>Histórico</h2>
+          <select id="filtro-tarefas" aria-label="Filtrar tarefas por sistema"><option value="">Todos os sistemas</option></select>
+          <span class="suave">últimas 100</span></div>
+        <div id="lista-tarefas" class="lista-tarefas"></div>
+      </div>
+      <div class="cartao saida-cartao">
+        <div class="cartao-topo">
+          <h2 id="saida-titulo">Selecione uma tarefa</h2>
+          <span id="saida-status" class="selo" hidden></span>
+        </div>
+        <div id="saida-resumo" class="saida-resumo" hidden></div>
+        <pre id="saida" class="saida">A saída completa da tarefa aparece aqui, ao vivo enquanto ela roda.</pre>
+      </div>
+    </div>
+  </section>
+
+  <section id="aba-builds" class="painel-aba" hidden>
+    <div class="cartao dica">
+      <strong>Como publicar no ERP web</strong>
+      <ol>
+        <li>Baixe o zip e extraia numa <strong>pasta nova</strong> (não por cima do build antigo).</li>
+        <li>Copie o <code>.env</code> que já está em uso (bloco "Ambiente 2" do <code>.env.example</code>) para a pasta nova. O zip nunca leva <code>.env</code>.</li>
+        <li>Só então aponte o atalho do ERP web para o novo <code>.exe</code>.</li>
+      </ol>
+    </div>
+    <div id="lista-builds" class="grade-builds"></div>
+  </section>
+
+  <section id="aba-sql" class="painel-aba" hidden>
+    <div class="sql-topo">
+      <div id="sql-fontes" class="sql-fontes"></div>
+      <div class="sql-topo-acoes">
+        <button class="btn" data-sql="atualizar" title="Reler o banco e buscar o sql-empresa no GitHub">Atualizar</button>
+        <button class="btn" data-sql="descobrir" title="Objetos do banco que parecem nossos e ainda não estão cadastrados">Descobrir</button>
+        <button class="btn primario" data-sql="novo-programa">Novo programa</button>
+      </div>
+    </div>
+    <div id="sql-resumo" class="resumo"></div>
+    <div id="sql-atencao" class="cartao atencao" hidden></div>
+    <div class="barra-filtros">
+      <div class="chips" role="group" aria-label="Filtrar programas" id="sql-chips"></div>
+      <div class="sql-filtros-dir">
+        <select id="sql-tipo" aria-label="Filtrar por tipo de objeto">
+          <option value="">Todos os tipos</option>
+          <option value="procedure">SP (procedure)</option>
+          <option value="funcao">Função</option>
+          <option value="view">View</option>
+          <option value="trigger">Trigger</option>
+          <option value="tabela">Tabela</option>
+          <option value="job">Job</option>
+        </select>
+        <input id="sql-busca" type="search" placeholder="Buscar programa ou objeto…" aria-label="Buscar programa ou objeto" autocomplete="off">
+      </div>
+    </div>
+    <div id="sql-lista"></div>
+    <p id="sql-rodape" class="suave rodape"></p>
+  </section>
+
+  <section id="aba-operacao" class="painel-aba" hidden>
+    <div class="grade-operacao">
+      <div class="cartao" id="op-alertas"><p class="suave">Carregando…</p></div>
+      <div class="cartao" id="op-backup"><p class="suave">Carregando…</p></div>
+      <div class="cartao" id="op-relatorio"><p class="suave">Carregando…</p></div>
+      <div class="cartao" id="op-servidor"><p class="suave">Carregando…</p></div>
+    </div>
+    <div class="cartao so-admin" id="op-auditoria">
+      <div class="cartao-topo"><div><h2>Auditoria</h2><span class="suave">quem fez o quê no painel (guardada por 400 dias)</span></div>
+        <div class="op-filtros">
+          <select id="aud-login" aria-label="Filtrar por usuário"><option value="">Todos os usuários</option></select>
+          <input id="aud-texto" type="search" placeholder="Filtrar ação ou alvo…" aria-label="Filtrar ação ou alvo" autocomplete="off">
+        </div></div>
+      <div id="aud-lista"></div>
+    </div>
+  </section>
+
+  <section id="aba-whatsapp" class="painel-aba" hidden>
+    <div id="wpp-estado" class="wpp-estado"><span class="ponto"></span><span class="suave">Carregando o WPP-GATEWAY…</span></div>
+    <div id="wpp-resumo" class="resumo"></div>
+    <div id="wpp-aviso"></div>
+
+    <div class="cartao wpp-painel">
+      <div class="wpp-subabas" role="tablist" aria-label="Seções do WhatsApp">
+        <button class="wpp-subaba" role="tab" data-wpp-sub="perguntas">Perguntas das 3 h <span class="contador" id="wpp-n-perguntas" hidden></span></button>
+        <button class="wpp-subaba so-operador" role="tab" data-wpp-sub="conversas">Conversas <span class="contador" id="wpp-n-conversas" hidden></span></button>
+        <button class="wpp-subaba" role="tab" data-wpp-sub="mensagens">Mensagens recebidas <span class="contador" id="wpp-n-mensagens" hidden></span></button>
+        <button class="wpp-subaba" role="tab" data-wpp-sub="entregas">Entregas <span class="contador erro" id="wpp-n-entregas" hidden></span></button>
+        <button class="wpp-subaba" role="tab" data-wpp-sub="registro">Registro completo</button>
+        <button class="wpp-subaba" role="tab" data-wpp-sub="templates">Templates</button>
+      </div>
+
+      <div class="wpp-secao" id="wpp-sub-perguntas" role="tabpanel" hidden>
+        <div class="wpp-barra">
+          <div class="chips" role="group" aria-label="Filtrar perguntas" id="wpp-chips-perguntas"></div>
+          <div class="op-filtros">
+            <select id="wpp-horas" aria-label="Período das perguntas">
+              <option value="24">últimas 24 h</option><option value="72">últimos 3 dias</option><option value="168">últimos 7 dias</option>
+            </select>
+            <button class="btn pequeno" data-wpp="perguntas">Atualizar</button>
+          </div>
+        </div>
+        <p class="wpp-explica suave">Às 3 h no cliente o motorista recebe: "a carga/descarga já foi feita?". <strong>SIM</strong> = sem e-mail de 3 h e sem cobrança de estadia; <strong>NÃO</strong> ou sem resposta = segue como antes.</p>
+        <div id="wpp-perguntas"><p class="suave wpp-carregando">Carregando…</p></div>
+      </div>
+
+      <div class="wpp-secao wpp-secao-chat" id="wpp-sub-conversas" role="tabpanel" hidden>
+        <div class="wpp-chat" id="wpp-chat">
+          <aside class="wpp-chat-lado" aria-label="Conversas">
+            <div class="wpp-chat-filtros">
+              <input id="wpp-conv-busca" type="search" placeholder="Buscar nome ou final do telefone" aria-label="Buscar conversa" autocomplete="off">
+              <div class="chips" role="group" aria-label="Filtrar conversas" id="wpp-chips-conversas"></div>
+            </div>
+            <ul id="wpp-conversas" class="wpp-convs"><li class="suave wpp-carregando">Carregando…</li></ul>
+          </aside>
+          <section class="wpp-chat-janela" aria-label="Conversa aberta">
+            <div id="wpp-chat-nada" class="wpp-chat-nada">
+              <p><strong>Escolha uma conversa</strong></p>
+              <p class="suave">Aqui aparecem as mensagens de quem escreveu para o número da empresa (texto, áudio, foto, documento), o que o serviço respondeu e o que foi respondido pelo painel.</p>
+            </div>
+            <header id="wpp-chat-topo" class="wpp-chat-topo" hidden></header>
+            <div id="wpp-chat-msgs" class="wpp-chat-msgs" hidden></div>
+            <form id="wpp-chat-form" class="wpp-chat-form" hidden>
+              <p id="wpp-chat-aviso" class="wpp-chat-aviso" hidden></p>
+              <div class="wpp-chat-escrever">
+                <textarea id="wpp-chat-texto" rows="1" maxlength="1000" placeholder="Escreva uma mensagem (Enter envia, Shift+Enter quebra a linha)" aria-label="Mensagem"></textarea>
+                <button class="btn primario" id="wpp-chat-enviar" type="submit">Enviar</button>
+              </div>
+            </form>
+          </section>
+        </div>
+      </div>
+
+      <div class="wpp-secao" id="wpp-sub-mensagens" role="tabpanel" hidden>
+        <div class="wpp-barra">
+          <div class="chips" role="group" aria-label="Filtrar mensagens" id="wpp-chips-mensagens"></div>
+          <div class="op-filtros">
+            <input id="wpp-msg-telefone" class="so-operador" type="search" inputmode="numeric" maxlength="4" placeholder="Final do telefone" aria-label="4 últimos dígitos do telefone" autocomplete="off">
+            <button class="btn pequeno" data-wpp="mensagens">Atualizar</button>
+          </div>
+        </div>
+        <p class="wpp-explica suave">O que motoristas e clientes escreveram para o número da empresa. <strong>Caixa de entrada</strong> = nenhum uso automático tratou (conversa livre, resposta aos bots, fotos, áudios).</p>
+        <div id="wpp-mensagens"><p class="suave wpp-carregando">Carregando…</p></div>
+      </div>
+
+      <div class="wpp-secao" id="wpp-sub-entregas" role="tabpanel" hidden>
+        <div class="wpp-barra">
+          <div class="chips" role="group" aria-label="Filtrar entregas" id="wpp-chips-entregas"></div>
+          <button class="btn pequeno" data-wpp="entregas">Atualizar</button>
+        </div>
+        <p class="wpp-explica suave">Cada mensagem que saiu do número (deste serviço e dos bots PROG_VEIC, DESLOC_VAZIO e SM-ENVIA) e até onde chegou: enviada → entregue → lida.</p>
+        <div id="wpp-entregas"><p class="suave wpp-carregando">Carregando…</p></div>
+      </div>
+
+      <div class="wpp-secao" id="wpp-sub-registro" role="tabpanel" hidden>
+        <form id="wpp-filtros" class="op-filtros wpp-filtros">
+          <select id="wpp-categoria" aria-label="Tipo de evento">
+            <option value="">Todos os eventos</option><option value="mensagem">Mensagens recebidas</option>
+            <option value="status">Status de entrega</option><option value="envio">Enviadas pelo serviço</option>
+            <option value="painel">Respostas pelo painel</option><option value="outro">Outros</option>
+          </select>
+          <select id="wpp-handler" aria-label="Tratador"><option value="">Todos os tratadores</option><option value="caixa">Caixa de entrada (sem tratador)</option></select>
+          <select id="wpp-tipo" aria-label="Tipo"><option value="">Todos os tipos</option></select>
+          <label class="suave wpp-data">de <input id="wpp-desde" type="date"></label>
+          <label class="suave wpp-data">até <input id="wpp-ate" type="date"></label>
+          <input id="wpp-telefone" class="so-operador" type="search" inputmode="numeric" maxlength="4" placeholder="Final do telefone" aria-label="4 últimos dígitos do telefone" autocomplete="off">
+          <button class="btn pequeno">Filtrar</button>
+        </form>
+        <p class="wpp-explica suave" id="wpp-eventos-sub">Tudo o que passou pelo webhook, um evento por linha, para análise. Guardado por 30 dias no serviço.</p>
+        <div id="wpp-eventos"><p class="suave wpp-carregando">Carregando…</p></div>
+      </div>
+
+      <div class="wpp-secao" id="wpp-sub-templates" role="tabpanel" hidden>
+        <div class="wpp-barra">
+          <span id="wpp-templates-sub" class="suave">Modelos de mensagem da conta do WhatsApp (só leitura).</span>
+          <button class="btn pequeno" data-wpp="templates">Atualizar</button>
+        </div>
+        <div id="wpp-templates"><p class="suave wpp-carregando">Carregando…</p></div>
+      </div>
+    </div>
+    <p id="wpp-rodape" class="suave rodape"></p>
+  </section>
+
+  <section id="aba-usuarios" class="painel-aba" hidden>
+    <div id="ua-resumo" class="ua-resumo"></div>
+    <div class="barra-filtros">
+      <div class="chips" role="group" aria-label="Filtrar usuários">
+        <button class="chip ativo" data-ua-filtro="ativos">Ativos agora</button>
+        <button class="chip" data-ua-filtro="todos">Incluir parados</button>
+      </div>
+      <input id="ua-busca" type="search" placeholder="Buscar pessoa, máquina ou IP…" aria-label="Buscar pessoa, máquina ou IP" autocomplete="off">
+    </div>
+    <div id="ua-sistemas"><p class="suave">Carregando…</p></div>
+    <p id="ua-rodape" class="suave rodape"></p>
+  </section>
+</main>
+
+<div id="fundo-gaveta" class="fundo-gaveta" hidden></div>
+<aside id="detalhe" class="gaveta" hidden aria-labelledby="detalhe-titulo">
+  <div class="gaveta-topo">
+    <div>
+      <h2 id="detalhe-titulo"></h2>
+      <div id="detalhe-sub" class="suave"></div>
+    </div>
+    <button id="detalhe-fechar" class="btn icone" title="Fechar (Esc)">✕</button>
+  </div>
+  <div class="gaveta-corpo">
+    <div id="detalhe-corpo"></div>
+    <div id="detalhe-uso" class="bloco" hidden></div>
+  </div>
+  <div class="gaveta-logs">
+    <div class="logs-topo">
+      <h3>Logs</h3>
+      <select id="log-arquivo" aria-label="Arquivo de log"></select>
+      <select id="log-linhas" aria-label="Quantas linhas carregar">
+        <option value="500">últimas 500</option>
+        <option value="2000">últimas 2000</option>
+        <option value="5000">últimas 5000</option>
+      </select>
+      <label class="suave check" title="Recarrega a cada 5 s. Enquanto você lê mais acima, a tela não se mexe."><input type="checkbox" id="log-auto" checked> ao vivo</label>
+      <a id="log-baixar" class="btn pequeno" href="#" hidden title="Baixar o arquivo inteiro">Baixar</a>
+      <button id="log-expandir" class="btn pequeno" aria-pressed="false" title="Usar a gaveta toda para os logs">Expandir</button>
+    </div>
+    <div class="logs-busca">
+      <input id="log-busca" type="search" placeholder="Filtrar linhas… (Enter: próximo)" aria-label="Filtrar linhas do log" autocomplete="off">
+      <div class="alternar" role="group" aria-label="Quais linhas mostrar">
+        <button data-log-nivel="" class="ativo">Tudo</button><button data-log-nivel="problemas" title="Só linhas de erro (com o traceback inteiro) e de aviso">Só erros e avisos</button>
+      </div>
+      <label class="suave check" title="Ao filtrar, mostrar também 3 linhas antes e depois de cada achado"><input type="checkbox" id="log-contexto"> ±3 linhas</label>
+    </div>
+    <div class="logs-status">
+      <span id="log-contagem" class="suave"></span>
+      <span id="log-nav" class="logs-nav" hidden>
+        <button id="log-ant" class="btn pequeno" title="Anterior (Shift+Enter na busca)" aria-label="Anterior">↑</button>
+        <span id="log-pos"></span>
+        <button id="log-prox" class="btn pequeno" title="Próximo (Enter na busca)" aria-label="Próximo">↓</button>
+      </span>
+    </div>
+    <div class="logs-caixa">
+      <pre id="log-texto" class="saida" tabindex="0"></pre>
+      <button id="log-fim" class="btn pequeno log-fim" hidden>↓ Ir para o fim</button>
+    </div>
+  </div>
+</aside>
+
+<aside id="uso-maquina" class="gaveta gaveta-uso" hidden aria-labelledby="uso-maquina-titulo">
+  <div class="gaveta-topo">
+    <div>
+      <h2 id="uso-maquina-titulo">Uso do servidor</h2>
+      <div id="uso-maquina-sub" class="suave">CPU e memória da máquina · um ponto por minuto</div>
+    </div>
+    <button id="uso-maquina-fechar" class="btn icone" title="Fechar (Esc)">✕</button>
+  </div>
+  <div class="gaveta-corpo uso-corpo">
+    <div class="bloco-topo">
+      <span id="uso-maquina-cobertura" class="suave"></span>
+      <div class="alternar" role="group" aria-label="Período">
+        <button data-horas-maquina="1">1 h</button><button data-horas-maquina="6">6 h</button><button data-horas-maquina="24">24 h</button><button data-horas-maquina="168">7 dias</button>
+      </div>
+    </div>
+    <div id="uso-maquina-series"></div>
+    <p class="uso-marcas suave" id="uso-maquina-marcas" hidden><span class="marca-chave"></span> reinício do servidor</p>
+  </div>
+</aside>
+
+<aside id="sql-gaveta" class="gaveta gaveta-sql" hidden aria-labelledby="sql-gaveta-titulo">
+  <div class="gaveta-topo">
+    <div>
+      <h2 id="sql-gaveta-titulo"></h2>
+      <div id="sql-gaveta-sub" class="suave"></div>
+    </div>
+    <button id="sql-gaveta-fechar" class="btn icone" data-sql="fechar-gaveta" title="Fechar (Esc)">✕</button>
+  </div>
+  <div id="sql-gaveta-corpo" class="gaveta-corpo"></div>
+  <div id="sql-visor" class="sql-visor" hidden>
+    <div class="sql-visor-topo">
+      <button class="btn pequeno" data-sql="fechar-visor" title="Voltar ao programa (Esc)">← Voltar</button>
+      <div class="sql-visor-titulo"><strong id="sql-visor-titulo"></strong><span id="sql-visor-sub" class="suave"></span></div>
+      <div class="sql-visor-acoes">
+        <div class="segmentado" id="sql-visor-modos" role="group" aria-label="Como mostrar a diferença" hidden>
+          <button class="btn pequeno" data-sql="diff-modo" data-modo="lado" aria-pressed="true">Lado a lado</button>
+          <button class="btn pequeno" data-sql="diff-modo" data-modo="unificado" aria-pressed="false">Unificado</button>
+        </div>
+        <button class="btn pequeno" data-sql="visor-copiar" id="sql-visor-copiar">Copiar</button>
+        <button class="btn pequeno" data-sql="visor-baixar" id="sql-visor-baixar">Baixar</button>
+      </div>
+    </div>
+    <div class="logs-busca" id="sql-visor-barra">
+      <input id="sql-visor-busca" type="search" placeholder="Procurar no texto… (Enter: próximo)" aria-label="Procurar no texto" autocomplete="off">
+      <span class="logs-nav">
+        <span id="sql-visor-contagem"></span>
+        <button class="btn pequeno" data-sql="visor-ant" title="Anterior (Shift+Enter)" aria-label="Anterior">↑</button>
+        <button class="btn pequeno" data-sql="visor-prox" title="Próximo (Enter)" aria-label="Próximo">↓</button>
+      </span>
+    </div>
+    <div class="sql-visor-caixa">
+      <pre id="sql-visor-texto" class="saida sql-codigo" tabindex="0"></pre>
+      <div id="sql-visor-diff" class="sql-diff-caixa" hidden tabindex="0"></div>
+      <div id="sql-visor-imagem" class="sql-visor-imagem" hidden><a target="_blank" rel="noopener" title="Abrir em tamanho real numa nova aba"><img alt=""></a></div>
+    </div>
+  </div>
+</aside>
+
+<aside id="sql-descobrir" class="gaveta" hidden aria-labelledby="sql-descobrir-titulo">
+  <div class="gaveta-topo">
+    <div>
+      <h2 id="sql-descobrir-titulo">Descobrir objetos</h2>
+      <div class="suave">Objetos do banco que parecem nossos e ainda não estão em nenhum programa.</div>
+    </div>
+    <button class="btn icone" data-sql="fechar-descobrir" title="Fechar (Esc)">✕</button>
+  </div>
+  <div class="gaveta-corpo sql-descobrir-corpo">
+    <div id="sql-descobrir-sugestoes"></div>
+    <div class="bloco">
+      <h3>Busca livre no banco</h3>
+      <form id="sql-busca-livre" class="sql-busca-livre">
+        <input id="sql-livre-texto" type="search" placeholder="Nome (aceita % e _ do LIKE)" aria-label="Nome do objeto" autocomplete="off">
+        <select id="sql-livre-tipo" aria-label="Tipo">
+          <option value="">Todos os tipos</option><option value="procedure">SP</option><option value="funcao">Função</option>
+          <option value="view">View</option><option value="trigger">Trigger</option><option value="tabela">Tabela</option>
+        </select>
+        <label class="suave sql-livre-desde">alterado desde <input id="sql-livre-desde" type="date"></label>
+        <button class="btn">Buscar</button>
+      </form>
+      <div id="sql-livre-resultado"></div>
+    </div>
+  </div>
+</aside>
+
+<dialog id="sql-dialogo" class="modal sql-modal">
+  <form id="sql-dialogo-form" method="dialog" novalidate>
+    <h2 id="sql-dialogo-titulo"></h2>
+    <div id="sql-dialogo-corpo" class="sql-form"></div>
+    <p id="sql-dialogo-erro" class="erro" hidden></p>
+    <div class="modal-botoes">
+      <button id="sql-dialogo-ok" value="ok" class="btn primario">Salvar</button>
+      <button value="cancelar" class="btn" formnovalidate>Cancelar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="modal" class="modal">
+  <form method="dialog">
+    <h2 id="modal-titulo"></h2>
+    <div id="modal-corpo"></div>
+    <div id="modal-confirmar" hidden>
+      <label for="modal-texto">Para confirmar, digite <strong id="modal-esperado"></strong>:</label>
+      <input id="modal-texto" autocomplete="off" spellcheck="false">
+    </div>
+    <p id="modal-erro" class="erro" hidden></p>
+    <div class="modal-botoes">
+      <!-- "ok" primeiro no DOM: Enter no campo de confirmação usa o primeiro botão do form. -->
+      <button id="modal-ok" value="ok" class="btn primario"></button>
+      <button value="cancelar" class="btn">Cancelar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="usuarios-dialogo" class="modal usuarios-modal" aria-labelledby="usuarios-titulo">
+  <div class="usuarios-topo">
+    <h2 id="usuarios-titulo">Usuários</h2>
+    <button type="button" id="usuarios-novo" class="btn primario">+ Novo usuário</button>
+  </div>
+  <p id="usuarios-texto" class="suave"></p>
+  <form id="usuarios-form" class="usuarios-form sql-form" hidden novalidate autocomplete="off">
+    <h3 id="usuarios-form-titulo"></h3>
+    <div id="usuarios-campo-login"><label id="usuarios-login-rotulo" for="usuarios-login">Login</label>
+      <input id="usuarios-login" name="login" maxlength="30" autocapitalize="none" spellcheck="false"></div>
+    <div id="usuarios-campo-nome"><label for="usuarios-nome">Nome</label>
+      <input id="usuarios-nome" name="nome" maxlength="60"></div>
+    <div id="usuarios-campo-senha" class="sql-form-linha">
+      <div><label id="usuarios-senha-rotulo" for="usuarios-senha">Senha</label><input id="usuarios-senha" name="senha" type="password" autocomplete="new-password"></div>
+      <div><label for="usuarios-repetir">Repita a senha</label><input id="usuarios-repetir" name="repetir" type="password" autocomplete="new-password"></div>
+    </div>
+    <p id="usuarios-form-erro" class="erro" role="alert" hidden></p>
+    <div class="modal-botoes">
+      <button id="usuarios-salvar" type="submit" class="btn primario">Salvar</button>
+      <button id="usuarios-cancelar" type="button" class="btn">Cancelar</button>
+    </div>
+  </form>
+  <div id="usuarios-lista"></div>
+  <form method="dialog" class="modal-botoes"><button value="fechar" class="btn">Fechar</button></form>
+</dialog>
+
+<dialog id="senha-dialogo" class="modal" aria-labelledby="senha-titulo">
+  <form id="senha-form" method="dialog" class="sql-form" novalidate autocomplete="off">
+    <h2 id="senha-titulo">Minha senha</h2>
+    <input type="text" name="usuario" autocomplete="username" value="{{ usuario.login if usuario else '' }}" hidden>
+    <div><label for="senha-atual">Senha atual</label><input id="senha-atual" name="atual" type="password" autocomplete="current-password"></div>
+    <div class="sql-form-linha">
+      <div><label for="senha-nova">Nova senha (mín. 10)</label><input id="senha-nova" name="nova" type="password" autocomplete="new-password"></div>
+      <div><label for="senha-repetir">Repita</label><input id="senha-repetir" name="repetir" type="password" autocomplete="new-password"></div>
+    </div>
+    <p class="suave">As outras sessões abertas com o seu usuário são encerradas.</p>
+    <p id="senha-erro" class="erro" role="alert" hidden></p>
+    <div class="modal-botoes">
+      <button id="senha-salvar" value="ok" class="btn primario">Trocar senha</button>
+      <button value="cancelar" class="btn" formnovalidate>Cancelar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="contas-dialogo" class="modal usuarios-modal" aria-labelledby="contas-titulo">
+  <div class="usuarios-topo">
+    <h2 id="contas-titulo">Usuários do painel</h2>
+    <button type="button" id="contas-novo" class="btn primario">+ Novo usuário</button>
+  </div>
+  <p class="suave"><strong>Leitura</strong>: só vê. <strong>Operador</strong>: também inicia, para e reinicia sistemas, gera builds, faz backup e testa o e-mail.
+    <strong>Administrador</strong>: tudo (atualizar e voltar versão, testar versão nova, aba SQL, usuários dos sistemas e do painel, auditoria).</p>
+  <form id="contas-form" class="usuarios-form sql-form" hidden novalidate autocomplete="off">
+    <h3 id="contas-form-titulo"></h3>
+    <div class="sql-form-linha">
+      <div id="contas-campo-login"><label for="contas-login">Login</label>
+        <input id="contas-login" name="login" maxlength="30" autocapitalize="none" spellcheck="false" placeholder="ex.: carla"></div>
+      <div id="contas-campo-nome"><label for="contas-nome">Nome</label><input id="contas-nome" name="nome" maxlength="60"></div>
+      <div id="contas-campo-perfil"><label for="contas-perfil">Perfil</label>
+        <select id="contas-perfil" name="perfil"><option value="leitura">Leitura</option><option value="operador">Operador</option><option value="admin">Administrador</option></select></div>
+    </div>
+    <div id="contas-campo-senha" class="sql-form-linha">
+      <div><label for="contas-senha">Senha (mín. 10)</label><input id="contas-senha" name="senha" type="password" autocomplete="new-password"></div>
+      <div><label for="contas-repetir">Repita a senha</label><input id="contas-repetir" name="repetir" type="password" autocomplete="new-password"></div>
+    </div>
+    <p id="contas-form-erro" class="erro" role="alert" hidden></p>
+    <div class="modal-botoes">
+      <button id="contas-salvar" type="submit" class="btn primario">Salvar</button>
+      <button id="contas-cancelar" type="button" class="btn">Cancelar</button>
+    </div>
+  </form>
+  <div id="contas-lista"></div>
+  <form method="dialog" class="modal-botoes"><button value="fechar" class="btn">Fechar</button></form>
+</dialog>
+
+<div id="aviso" class="aviso" role="status" hidden></div>
+<script src="{{ url_for('static', filename='painel.js') }}"></script>
+<script src="{{ url_for('static', filename='painel-sql.js') }}"></script>
+<script src="{{ url_for('static', filename='painel-usuarios.js') }}"></script>
+<script src="{{ url_for('static', filename='painel-operacao.js') }}"></script>
+<script src="{{ url_for('static', filename='painel-sessoes.js') }}"></script>
+<script src="{{ url_for('static', filename='painel-whatsapp.js') }}"></script>
+{% endblock %}

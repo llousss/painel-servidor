@@ -1,0 +1,76 @@
+/* Aba Operação (painel-operacao.js), usuários do painel, CI e homologação. */
+
+/* Perfis (contas.py). O servidor recusa de qualquer jeito (403); aqui só some o que a pessoa não pode usar. */
+body:not(.perfil-admin) .so-admin,
+body:not(.perfil-admin) .btn[data-acao="atualizar"],
+body:not(.perfil-admin) [data-acao="reiniciar-painel"],
+body:not(.perfil-admin) [data-acao="homologar"],
+body:not(.perfil-admin) [data-acao="publicar"],
+body:not(.perfil-admin) [data-acao="descartar-teste"],
+body:not(.perfil-admin) [data-voltar],
+body:not(.perfil-admin) [data-usuarios],
+body:not(.perfil-admin) [data-sql="novo-programa"],
+body:not(.perfil-admin) [data-sql="novo-objeto"],
+body:not(.perfil-admin) [data-sql="editar"],
+body:not(.perfil-admin) [data-sql="remover-programa"],
+body:not(.perfil-admin) [data-sql="remover-objeto"],
+body:not(.perfil-admin) [data-sql="atualizar-repo"],
+body:not(.perfil-admin) [data-sql="git-enviar"],
+body:not(.perfil-admin) [data-sql="sug-novo"],
+body:not(.perfil-admin) [data-sql="sug-adicionar"],
+body:not(.perfil-admin) [data-sql="sug-ignorar"],
+body:not(.perfil-admin) [data-sql="anexo-novo"],
+body:not(.perfil-admin) [data-sql="anexo-remover"],
+body.perfil-leitura .so-operador,
+body.perfil-leitura [data-acao="iniciar"],
+body.perfil-leitura [data-acao="reiniciar"],
+body.perfil-leitura [data-acao="parar"],
+body.perfil-leitura [data-acao="erros-visto"],
+body.perfil-leitura [data-build],
+body.perfil-leitura #btn-verificar { display: none !important; }
+/* O selo "⬆ N atualizações" continua informando, mas sem abrir o diálogo. */
+body:not(.perfil-admin) .selo[data-acao="atualizar"] { pointer-events: none; cursor: default; }
+
+.menu-quem { padding: 8px 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--borda); display: flex; flex-direction: column; gap: 2px; }
+.menu-quem .suave { font-size: 12px; }
+
+.grade-operacao { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); align-items: start; margin-bottom: 16px; }
+.op-corpo { padding: 12px 16px 16px; }
+.op-corpo > * + * { margin-top: 10px; }
+.op-corpo .tabela { margin-top: 4px; }
+.op-linha { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.op-regras { font-size: 12.5px; }
+.op-corpo h3 { margin: 12px 0 2px; font-size: 13px; color: var(--suave); font-weight: 600; }
+.op-lista { list-style: none; margin: 0; padding: 0; }
+.op-lista li { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-top: 1px solid var(--borda); }
+.op-lista li:first-child { border-top: 0; }
+.op-lista .ponto { margin-top: 6px; flex: none; }
+.op-lista-texto { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.op-lista-texto .suave { font-size: 12.5px; overflow-wrap: anywhere; }
+.op-filtros { display: flex; gap: 8px; flex-wrap: wrap; }
+.op-filtros input, .op-filtros select { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--borda-forte); border-radius: 6px; background: var(--superficie); color: var(--texto); }
+#op-auditoria #aud-lista { padding: 0 16px 14px; overflow-x: auto; }
+#op-auditoria .tabela td { vertical-align: top; }
+.aud-detalhe { color: var(--suave); font-size: 12px; overflow-wrap: anywhere; max-width: 420px; }
+.op-relatorio .tabela td.ruim { color: var(--erro); font-weight: 600; }
+.op-relatorio .tabela td.medio { color: var(--alerta); font-weight: 600; }
+.op-relatorio .tabela td.bom { color: var(--ok); font-weight: 600; }
+.op-relatorio h4 { margin: 14px 0 4px; font-size: 13px; }
+.op-relatorio ul { margin: 0; padding-left: 18px; font-size: 13px; }
+
+/* CI e homologação (gaveta do sistema) */
+.selo.ci { font-size: 11px; }
+a.selo { text-decoration: none; }
+.homolog { display: flex; flex-direction: column; gap: 8px; }
+.homolog ul { margin: 0; padding-left: 18px; }
+.homolog .acoes-grandes { margin-top: 2px; }
+
+@media (max-width: 900px) {
+  .grade-operacao { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
+  #op-auditoria .tabela thead { display: none; }
+  #op-auditoria .tabela tr { display: grid; grid-template-columns: 1fr auto; padding: 6px 0; border-bottom: 1px solid var(--borda); }
+  #op-auditoria .tabela td { border: 0; padding: 1px 4px; }
+  #op-auditoria .tabela td.aud-detalhe { grid-column: 1 / -1; }
+}

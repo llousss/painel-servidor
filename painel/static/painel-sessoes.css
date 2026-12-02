@@ -1,0 +1,57 @@
+/* Aba "Usuários ativos" (painel-sessoes.js) e o selo "N usuários" da visão geral. */
+
+/* Visão geral: 5 cartões no resumo (o 5º é "Usuários ativos agora"). */
+.resumo { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1180px) { .resumo { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .resumo { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.selo.usuarios { background: var(--ok-fundo); color: var(--ok); }
+/* Perfil leitura vê só o número: o cartão não abre a aba. */
+body.perfil-leitura .resumo-item[data-resumo="usuarios"] { cursor: default; pointer-events: none; }
+
+.ua-resumo { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+.ua-resumo .resumo-item { cursor: default; }
+.ua-resumo .resumo-item:hover { border-color: var(--borda); }
+
+.ua-grade { display: grid; gap: 16px; }
+.ua-sistema { scroll-margin-top: 70px; transition: box-shadow .3s; }
+.ua-sistema.destaque { box-shadow: 0 0 0 3px var(--primaria-fundo), 0 0 0 4px var(--primaria); }
+.ua-sistema .cartao-topo a { margin-left: 4px; }
+.ua-sistema > .caixa { margin: 12px 16px 0; }
+.ua-contagem { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.ua-nota { margin: 10px 16px 0; font-size: 12.5px; }
+.ua-nada { margin: 0; padding: 14px 16px; }
+.ua-vazio { padding: 22px 18px; text-align: center; }
+.ua-vazio p { margin: 4px 0; }
+
+.ua-linha {
+  display: grid; align-items: center; gap: 4px 16px; padding: 10px 16px; border-top: 1px solid var(--borda);
+  grid-template-columns: 10px minmax(170px, 1.5fr) minmax(140px, 1.2fr) minmax(150px, 1.3fr) minmax(90px, .7fr) minmax(90px, .7fr);
+}
+.ua-lista > .ua-linha:first-child { border-top: 0; }
+.ua-linha.parado { opacity: .72; }
+.ua-col { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
+.ua-col > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ua-col .suave { font-size: 12.5px; }
+.ua-rot { display: none; font-size: 11px; color: var(--fraco); text-transform: uppercase; letter-spacing: .04em; }
+.ua-anonimo { color: var(--suave); font-weight: 600; }
+
+@media (max-width: 1180px) {
+  .ua-resumo { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ua-linha { grid-template-columns: 10px minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(80px, .8fr); }
+  .ua-desde { display: none; }
+}
+@media (max-width: 760px) {
+  /* Celular: cada pessoa vira um bloco (nome em cima, detalhes em duas colunas com rótulo). */
+  .ua-linha { grid-template-columns: 10px minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; align-items: start; }
+  .ua-linha > .ponto { margin-top: 5px; grid-row: 1; }
+  .ua-quem { grid-column: 2 / 4; }
+  .ua-maquina, .ua-desde { grid-column: 2; }
+  .ua-onde, .ua-sinal { grid-column: 3; }
+  .ua-desde { display: flex; }
+  .ua-rot { display: block; }
+  .ua-sistema .cartao-topo { flex-wrap: wrap; }
+}
+@media (max-width: 480px) {
+  .ua-resumo { gap: 10px; }
+}
