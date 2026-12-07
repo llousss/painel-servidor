@@ -1,5 +1,7 @@
 # Painel do servidor
 
+[![testes](https://github.com/llousss/painel-servidor/actions/workflows/testes.yml/badge.svg)](https://github.com/llousss/painel-servidor/actions/workflows/testes.yml)
+
 Painel web e scripts PowerShell que transformam os sistemas internos cadastrados num `servicos.json` em serviços do Windows (WinSW) e os ligam, desligam, testam numa cópia isolada, publicam, copiam para backup e vigiam.
 
 > Cópia anonimizada de um sistema em produção numa transportadora: nomes, dados e endereços foram trocados; a lógica é a original.
@@ -25,6 +27,16 @@ flowchart LR
 - "Testar versão nova" (`homologacao.py`) cria um `git worktree` do commit escolhido em `apps-teste\<repo>`, copia os dados de produção que não estão no git (bancos SQLite pela API de backup, uploads, `.env`) e sobe um serviço `empresa-<id>-teste` na `porta_teste`, com as variáveis de `env_teste` (bots com `DRY_RUN=1`).
 - "Publicar" só aceita uma homologação em situação `pronto` e publica exatamente o commit testado; se o serviço não voltar depois da troca, a versão anterior é restaurada (`acoes.py`, `trocar-para-producao.ps1`).
 - Em volta disso: backup diário com conferência arquivo por arquivo (`backup.py`), alertas centralizados com carência de 3 minutos e e-mail opcional (`alertas.py`), relatório semanal de disponibilidade (`relatorio.py`), histórico de reinícios do servidor (`boots.py`), catálogo versionado dos objetos SQL do ERP (`catalogo_sql.py`, `sql_*.py`) e uma aba de WhatsApp que lê a API interna do gateway de mensagens (`whatsapp_gateway.py`).
+
+## Telas
+
+Capturas do painel rodando localmente com o `servicos.json` fictício deste repositório. Fora de um servidor Windows com os serviços WinSW instalados, o estado dos serviços e os números da máquina (CPU, memória, disco, boot) foram simulados no script de captura; git, CI, SQL e sessões ficaram desligados.
+
+![Visão geral](docs/telas/visao-geral.png)
+*Visão geral: máquina, contadores, itens que precisam de atenção e sistemas separados entre críticos e demais.*
+
+![Operação](docs/telas/operacao.png)
+*Aba Operação: alertas, backup, relatório semanal e conferência da configuração do servidor.*
 
 ## Decisões técnicas
 
