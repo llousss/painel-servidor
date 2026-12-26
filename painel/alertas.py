@@ -45,16 +45,19 @@ def condicao(tipo, nivel, titulo, texto='', carencia_s=0, lembrete_h=0, resolvid
             'lembrete_h': lembrete_h, 'resolvido': resolvido}
 
 
-def condicoes(snap, servicos, externos, ocupado, c, agora, extras=()):
+def condicoes(snap, servicos, externos, ocupado, c, agora, extras=(), tela=False):
     """Problemas de agora: {chave: condição}. `ocupado(s)` diz se há tarefa rodando no sistema/repositório
-    (parada planejada: não alerta). `extras`: condições prontas de outros módulos (backup, token)."""
+    (parada planejada: não alerta). `extras`: condições prontas de outros módulos (backup, token).
+
+    É a mesma lista do "Precisa de atenção" da tela (atencao.py). Com `tela`, quem está fora logo depois do
+    boot também entra: o e-mail espera o resumo do boot, a tela mostra na hora."""
     r = {}
     maquina = snap.get('maquina') or {}
     try:
         boot = datetime.fromisoformat(maquina['boot'])
     except (KeyError, TypeError, ValueError):
         boot = None
-    perto_do_boot = boot is not None and agora - boot < JANELA_BOOT
+    perto_do_boot = not tela and boot is not None and agora - boot < JANELA_BOOT
     carencia = max(0, c['carencia_min']) * 60
     for s in servicos:
         st = (snap.get('servicos') or {}).get(s['id']) or {}
@@ -70,7 +73,7 @@ def condicoes(snap, servicos, externos, ocupado, c, agora, extras=()):
         en = st.get('erros_novos') or {}
         if c['erros_no_log'] and st.get('estado') == 'running' and (en.get('n') or 0) > 0:
             r[f"erros:{sid}:{en.get('desde')}"] = condicao(
-                'erros', 'alerta', f"{nome} escreveu linha(s) de erro no log ({en['n']})",
+                'erros', 'alerta', f"{nome} escreveu {en['n']} {'linha' if en['n'] == 1 else 'linhas'} de erro no log",
                 f"Última: {en['ultima']}" if en.get('ultima') else '', resolvido=False)
     for e in externos:
         st = (snap.get('externos') or {}).get(e['id']) or {}

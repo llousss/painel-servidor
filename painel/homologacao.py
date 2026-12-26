@@ -6,6 +6,8 @@ para produção depois de conferida.
   produção a cada homologação (bancos SQLite pela API de backup): o teste nunca escreve nos dados reais.
 - Serviço: empresa-<id>-teste (WinSW), gerado pelo preparar-servico.ps1 -Instancia homologacao, na
   porta_teste e com env_teste (bots em DRY_RUN=1: não enviam nada), início Manual (não volta no boot).
+- Só sistemas com "env_teste" no servicos.json (ou "seguro_em_teste": true) entram: o teste usa uma cópia
+  do .env da produção, então sem env_teste ele fala com o mesmo banco/gateway/e-mail de verdade.
 - Publicar: o mesmo "Atualizar" de sempre (com volta automática), mas para o commit homologado, e depois
   remove os serviços de teste. Descartar só remove os serviços de teste.
 
@@ -70,17 +72,42 @@ def estado_servico(s):
         return 'desconhecido'
 
 
+def motivo_sem_teste(s):
+    """Por que o sistema não entra no "Testar versão nova" (pela configuração), ou None se entra."""
+    if s.get('painel'):
+        return 'o painel não tem homologação em paralelo'
+    if s.get('porta') and not s.get('porta_teste'):
+        return 'não tem porta de teste no servicos.json'
+    if 'env_teste' not in s and not s.get('seguro_em_teste'):
+        # A cópia de teste leva o .env da produção: sem env_teste, falaria com os mesmos banco, gateway e e-mail.
+        return ('não tem "env_teste" no servicos.json: a cópia de teste usaria o mesmo banco, gateway e e-mail '
+                'da produção')
+    return None
+
+
 def elegiveis(repo):
-    """Serviços do repositório que dá para homologar: instalados (em produção), fora o painel, com porta de
-    teste (ou bots sem porta, que rodam com env_teste)."""
-    lista = []
-    for s in config.repos().get(repo, []):
-        if s.get('painel') or acoes.modo_atual(s) is None:
-            continue
-        if s.get('porta') and not s.get('porta_teste'):
-            continue
-        lista.append(s)
-    return lista
+    """Serviços do repositório que dá para homologar: instalados (em produção) e sem motivo_sem_teste."""
+    return [s for s in config.repos().get(repo, []) if not motivo_sem_teste(s) and acoes.modo_atual(s) is not None]
+
+
+def bloqueados(repo):
+    """[(serviço, motivo)] dos instalados que ficam fora do teste (para a tela e a mensagem de erro)."""
+    return [(s, m) for s in config.repos().get(repo, []) if not s.get('painel')
+            for m in [motivo_sem_teste(s)] if m and acoes.modo_atual(s) is not None]
+
+
+def reconciliar(ativa):
+    """Na subida do painel: teste que ficou "preparando" sem tarefa rodando vira "falhou" (o painel caiu no meio).
+
+    `ativa(tid)` diz se a tarefa ainda está na fila ou rodando. Devolve os repositórios corrigidos.
+    """
+    corrigidos = []
+    for repo, h in carregar().items():
+        if h.get('situacao') == 'preparando' and not ativa(h.get('tarefa')):
+            _salvar(repo, {**h, 'situacao': 'falhou',
+                           'erro': 'O painel foi reiniciado durante o teste. Use "Testar de novo" ou "Descartar teste".'})
+            corrigidos.append(repo)
+    return corrigidos
 
 
 def publico():
@@ -174,7 +201,11 @@ def homologar(repo, token, sha=None, por=None):
         d = config.repo_dir(repo)
         servicos = elegiveis(repo)
         if not servicos:
-            ctx.falhar('Nenhum serviço deste repositório pode ser testado em paralelo (precisa estar instalado e ter porta de teste).')
+            fora = '; '.join(f"{s['nome']}: {m}" for s, m in bloqueados(repo))
+            ctx.falhar('Nenhum serviço deste repositório pode ser testado em paralelo'
+                       + (f' ({fora}).' if fora else ' (precisa estar instalado).'))
+        for s, m in bloqueados(repo):
+            ctx.log(f"Fora do teste: {s['nome']} ({m}).")
         em_teste = [s['nome'] for s in servicos if acoes.modo_atual(s) == 'teste']
         if em_teste:
             ctx.falhar(f"{', '.join(em_teste)} já roda na porta de teste (modo teste): troque para produção antes.")
@@ -234,15 +265,25 @@ def _remover(ctx, ids):
         ctx.rodar([exe, 'uninstall'], timeout=5 * 60)
 
 
-def publicar(repo, token):
+def publicar(repo, token, refazer_antes=None):
     def executar(ctx):
         h = carregar().get(repo)
         if not h or h.get('situacao') != 'pronto':
             ctx.falhar('Não há versão homologada e pronta deste repositório.')
         d = config.repo_dir(repo)
         ctx.meta['homologado'] = h['sha']
-        with acoes._clone_travado(ctx, d):
-            resultado = acoes._atualizar(ctx, d, repo, token, alvo_sha=h['sha'])
+        try:
+            with acoes._clone_travado(ctx, d):
+                resultado = acoes._atualizar(ctx, d, repo, token, alvo_sha=h['sha'], refazer_antes=refazer_antes)
+        except Exception as e:
+            if ctx.meta.get('depois'):
+                # A produção chegou a mudar e não ficou boa: não fica "pronto" (Publicar repetiria a falha). Os
+                # serviços de teste continuam no ar para investigar; "Testar de novo" pega a versão mais nova.
+                _marcar_falha(repo, f'A publicação falhou: {e}')
+            else:  # falhou antes de tocar a produção (rede, clone ocupado): dá para publicar de novo
+                h2 = carregar().get(repo) or h
+                _salvar(repo, {**h2, 'erro': f'A última tentativa de publicar falhou antes de mexer na produção: {e}'})
+            raise
         _remover(ctx, h.get('servicos', []))
         _salvar(repo, None)
         return resultado + ' Serviços de teste removidos.'

@@ -184,7 +184,7 @@ def ler_log(s, nome, linhas=400):
     arq = next((a for a in arquivos_log(s) if a['nome'] == nome), None)
     if arq is None:
         raise KeyError(nome)
-    # ~400 bytes por linha (mínimo 256 KB, máximo 2 MB) para "últimas 5000" trazer 5000 mesmo com linhas longas.
+    # ~400 bytes por linha (mínimo 256 KB, máximo 2 MB) para "últimas 8000" trazer 8000 mesmo com linhas longas.
     texto = ler_fim(arq['caminho'], min(max(256 * 1024, linhas * 400), 2 * 1024 * 1024))
     return '\n'.join(texto.splitlines()[-linhas:])
 

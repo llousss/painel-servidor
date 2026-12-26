@@ -1,4 +1,4 @@
-"""Aba SQL, etapa 03: versões dos objetos (snapshots), comparação banco × repositório e alertas.
+"""Aba SQL: versões dos objetos (snapshots), comparação banco × repositório e alertas.
 
 Versões (tabela sql_versoes no historico.db, o mesmo SQLite do histórico de CPU/memória):
 - Uma linha por (objeto, modify_date): só grava quando a data de alteração do banco muda. A primeira
@@ -462,7 +462,7 @@ def _data_da_ultima_mudanca(clone, commits, o, limite=10):
 # ---------- jobs: o script mudou depois da última aplicação? ----------
 
 def _aplicacoes_do_job(pasta, nome):
-    """Datas (ISO) das alterações "aplicada" do job em alteracoes/*/alteracao.json (etapa 04)."""
+    """Datas (ISO) das alterações "aplicada" do job em alteracoes/*/alteracao.json."""
     datas = []
     base = Path(pasta) / 'alteracoes'
     if not base.is_dir():
@@ -557,7 +557,7 @@ def alertas(programas, add):
                 m = o.get('script_mudou')
                 if m:
                     ref = 'da última alteração aplicada' if m['referencia'] == 'aplicada' else 'que entrou no repositório'
-                    add('alerta', f'Script do job mudou — falta pedir a execução ao datacenter? ({o["nome"]})',
+                    add('alerta', f'Script do job mudou — falta pedir a execução ao DBA? ({o["nome"]})',
                         f"Desde {ref} ({_fmt(m['desde'])}, commit {m['commit']}): {'; '.join(m['mudancas'][:3])}"
                         + (f' e mais {len(m["mudancas"]) - 3}' if len(m['mudancas']) > 3 else '') + '.',
                         p['id'], 'historico-script', o['nome'])
@@ -573,11 +573,11 @@ def alertas(programas, add):
             if c.get('caso') == 'repo_a_frente':
                 add('alerta', f'Repositório à frente: {o["nome"]}',
                     f'O script mudou em {_fmt(c["desde"])} e o banco ainda está na versão de {_fmt(c["alterado"])}. '
-                    'Falta pedir a execução ao datacenter?', p['id'], 'diff', o['nome'])
+                    'Falta pedir a execução ao DBA?', p['id'], 'diff', o['nome'])
             else:
                 add('alerta' if desativado else 'erro', f'{o["nome"]} alterado direto no banco',
                     f'Diferente do repositório desde {_fmt(c["desde"])}. Traga a mudança para o script '
-                    '(ou peça ao datacenter para voltar a versão do repositório).', p['id'], 'diff', o['nome'])
+                    '(ou peça ao DBA para voltar a versão do repositório).', p['id'], 'diff', o['nome'])
     t = tamanho()
     if t['bytes'] and t['bytes'] > LIMITE_MB * 2**20:
         add('alerta', f'Histórico de versões SQL com {t["bytes"] / 2**20:.0f} MB',

@@ -1,0 +1,102 @@
+/* Menu lateral (painel-lateral.js, templates/lateral.html).
+   Larguras: --lat-largura = o menu agora; --lat-recuo = quanto ele empurra o conteúdo.
+   >= 1200 px: aberto empurra o conteúdo; fechado vira uma faixa de ícones (body.menu-fechado, lembrado no navegador).
+   961 a 1199 px: faixa de ícones sempre; aberto passa por cima do conteúdo (body.menu-sobre).
+   <= 960 px: fechado some; aberto passa por cima.
+   Durante a puxada, o JS escreve --lat-largura direto no body. */
+:root { --topo-h: 56px; }
+body { --lat-fechada: 64px; --lat-aberta: 232px; --lat-largura: var(--lat-aberta); --lat-recuo: var(--lat-largura); }
+body.menu-fechado { --lat-largura: var(--lat-fechada); }
+@media (max-width: 1199px) {
+  body, body.menu-fechado { --lat-largura: var(--lat-fechada); --lat-recuo: var(--lat-fechada); }
+  body.menu-sobre { --lat-largura: var(--lat-aberta); }
+}
+@media (max-width: 960px) { body { --lat-fechada: 0px; } }
+
+/* Rolar até um bloco (scrollIntoView) para abaixo do topo fixo. */
+html { scroll-padding-top: calc(var(--topo-h) + 12px); }
+
+.topo { position: sticky; top: 0; z-index: 25; border-bottom: 1px solid var(--borda); }
+.topo-linha { height: calc(var(--topo-h) - 1px); padding: 0 24px 0 12px; }
+.btn-lateral {
+  flex: none; width: 40px; height: 40px; display: grid; place-items: center; padding: 0; cursor: pointer;
+  border: 0; border-radius: 50%; background: none; color: var(--texto);
+}
+.btn-lateral:hover { background: var(--superficie-3); }
+.btn-lateral svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 2; stroke-linecap: round; fill: none; }
+.conteudo > .topo-chips { padding: 14px 24px 0; justify-content: flex-start; flex-wrap: wrap; }
+.conteudo > .topo-chips:not(:has(.selo:not([hidden]))) { display: none; }
+.conteudo > .topo-chips .selo { max-width: 100%; }
+
+/* O conteúdo mede a largura que sobra ao lado do menu: as regras @container conteudo usam esta medida. */
+.conteudo { container: conteudo / inline-size; }
+.conteudo, .conexao { margin-left: var(--lat-recuo); transition: margin-left .2s ease; }
+
+.lateral {
+  position: fixed; left: 0; top: var(--topo-h); bottom: 0; width: var(--lat-largura); z-index: 24; overflow: hidden;
+  display: flex; flex-direction: column; background: var(--superficie); border-right: 1px solid var(--borda);
+  transition: width .2s ease, visibility .2s; user-select: none; -webkit-user-select: none; touch-action: pan-y;
+}
+.lateral .abas {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; margin: 0;
+  overflow: hidden auto; scrollbar-width: thin; overscroll-behavior: contain;
+}
+/* O nome não encolhe: fechar só recorta a linha, e o ícone fica parado no mesmo lugar. */
+.aba, .lateral-botao {
+  position: relative; flex: none; display: flex; align-items: center; gap: 14px; width: 100%; height: 42px;
+  padding: 0 10px 0 13px; border: 0; border-radius: 9px; background: none; color: var(--suave);
+  font: inherit; font-weight: 500; text-align: left; white-space: nowrap; overflow: hidden; cursor: pointer;
+}
+.aba:hover, .lateral-botao:hover { background: var(--superficie-3); color: var(--texto); }
+.aba.ativa { background: var(--primaria-fundo); color: var(--primaria); font-weight: 600; }
+.aba:focus-visible, .lateral-botao:focus-visible { outline-offset: -2px; }
+.aba-icone { flex: none; width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.aba-nome { flex: 1 0 auto; }
+.aba .contador { flex: none; min-width: 20px; text-align: center; }
+.aba-pega { display: none; flex: none; padding: 8px 2px; color: var(--fraco); }
+.aba-pega svg { display: block; width: 10px; height: 16px; fill: currentColor; }
+
+.lateral-pe { flex: none; padding: 8px; border-top: 1px solid var(--borda); }
+.lateral-dica { width: calc(var(--lat-aberta) - 18px); margin: 0 0 6px; padding: 4px 8px; font-size: 12.5px; color: var(--suave); }
+.lateral-botao { font-size: 13px; }
+.lateral-botao[aria-pressed="true"] { background: var(--primaria); color: var(--primaria-texto); }
+
+/* Faixa de ícones: o número vai para o canto do ícone. */
+.lateral.estreita .aba .contador {
+  position: absolute; left: 25px; top: 3px; min-width: 17px; padding: 0 4px; font-size: 10.5px; line-height: 16px;
+  box-shadow: 0 0 0 2px var(--superficie);
+}
+
+/* Organizar: a alça aparece e o item arrastado flutua. */
+.lateral.organizando .aba { cursor: grab; box-shadow: inset 0 0 0 1px var(--borda); }
+.lateral.organizando .aba-pega { display: block; touch-action: none; }
+.lateral .aba.arrastando {
+  z-index: 1; cursor: grabbing; background: var(--superficie); color: var(--texto);
+  box-shadow: var(--sombra-alta), inset 0 0 0 1px var(--primaria);
+}
+
+/* Borda de puxar: na divisa do menu ou, com ele escondido, no canto esquerdo da tela. */
+.lateral-borda {
+  position: fixed; left: calc(var(--lat-largura) - 5px); top: var(--topo-h); bottom: 0; width: 12px; z-index: 24;
+  cursor: ew-resize; touch-action: pan-y; transition: left .2s ease;
+}
+.lateral-borda::after { content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 3px; background: var(--primaria); opacity: 0; transition: opacity .15s; }
+.lateral-borda:hover::after, body.menu-puxando .lateral-borda::after { opacity: .6; }
+
+.lateral-fundo { display: none; position: fixed; inset: var(--topo-h) 0 0; background: rgba(10, 15, 20, .4); z-index: 23; }
+@media (max-width: 1199px) {
+  body.menu-sobre .lateral-fundo, body.menu-puxando .lateral-fundo { display: block; }
+  body.menu-sobre .lateral, body.menu-puxando .lateral { box-shadow: var(--sombra-alta); }
+}
+@media (max-width: 960px) {
+  body:not(.menu-sobre):not(.menu-puxando) .lateral { visibility: hidden; border-right: 0; }
+  .lateral-borda { left: calc(var(--lat-largura) - 1px); width: 15px; }
+  .aba, .lateral-botao { height: 46px; }
+  .topo-linha { padding: 0 16px 0 8px; }
+  .conteudo > .topo-chips { padding: 12px 16px 0; }
+}
+body.menu-puxando { cursor: ew-resize; }
+body.menu-puxando, body.menu-puxando .conteudo { user-select: none; -webkit-user-select: none; }
+body.menu-puxando .lateral, body.menu-puxando .lateral-borda, body.menu-puxando .conteudo, body.menu-puxando .conexao { transition: none; }
+@media (prefers-reduced-motion: reduce) { .lateral, .lateral-borda, .conteudo, .conexao { transition: none; } }
+@media print { .lateral, .lateral-borda, .lateral-fundo { display: none; } .conteudo, .conexao { margin-left: 0; } }

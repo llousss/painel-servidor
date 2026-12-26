@@ -1,4 +1,4 @@
-"""Aba SQL, etapa 03: normalização, comparação banco × repositório, versões (snapshots), diff e
+"""Aba SQL: normalização, comparação banco × repositório, versões (snapshots), diff e
 mudanças de job em linguagem simples.
 
 Rodar da raiz do repositório:
@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'painel'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # apoio.py
 from apoio import logar  # noqa: E402
 import test_catalogo_sql as base  # noqa: E402  (prepara o ambiente: banco e repositório falsos)
@@ -345,7 +345,7 @@ class TestComparacao(RaizTemporaria):
         h.alertas([{'id': 'p', 'situacao': 'producao', 'objetos': [self.o, o2, job]}], add)
         self.assertIn(('alerta', 'Repositório à frente: dbo.SP_X', 'diff'), itens)
         self.assertIn(('erro', 'dbo.SP_Y alterado direto no banco', 'diff'), itens)
-        self.assertIn(('alerta', 'Script do job mudou — falta pedir a execução ao datacenter? (JOB_T)', 'historico-script'), itens)
+        self.assertIn(('alerta', 'Script do job mudou — falta pedir a execução ao DBA? (JOB_T)', 'historico-script'), itens)
         self.assertIn(('erro', 'Job JOB_T chama dbo.SP_Z, que não existe no banco', 'abrir'), itens)
 
 
@@ -382,7 +382,7 @@ class TestGitScript(RaizTemporaria):
         m = h.job_script_mudou(*self.objeto('JOB_T'))
         self.assertEqual(m['referencia'], 'repositorio')
         self.assertIn('a cada 10 min', m['mudancas'][0])
-        # Etapa 04: alteração do job marcada como aplicada depois do commit -> sem alerta.
+        # Alteração do job marcada como aplicada depois do commit -> sem alerta.
         alt = self.pasta / 'alteracoes' / '2026-10-02-agenda'
         alt.mkdir(parents=True)
         (alt / 'alteracao.json').write_text(
@@ -482,8 +482,8 @@ class TestRotasHistorico(RaizTemporaria):
 
 @unittest.skipUnless(base.REAL, 'defina SQL_TESTE_REAL=1 para ler o banco de verdade (só SELECT em sys.*)')
 class TestHistoricoReal(RaizTemporaria):
-    """SP V2: linha de base no historico.db e comparação com o repositório (PENDENCIAS.md da etapa 01:
-    a SP e a função V2 diferem do banco porque o repositório já tem a P21; o resto é igual)."""
+    """SP V2: linha de base no historico.db e comparação com o repositório (a SP e a função V2 podem
+    diferir do banco quando o repositório está à frente; o resto é igual)."""
 
     def test_linha_de_base_e_comparacao(self):
         import configuracao
@@ -495,7 +495,7 @@ class TestHistoricoReal(RaizTemporaria):
         sp = estados['dbo.SP_AVISO_CHEGADA_V2']
         self.assertEqual(h.versoes(['dbo.SP_AVISO_CHEGADA_V2'])['dbo.sp_aviso_chegada_v2'][0]['modify_date'],
                          next(o['ao_vivo']['alterado'] for p in c['programas'] for o in p['objetos'] if o['nome'] == 'dbo.SP_AVISO_CHEGADA_V2'))
-        if sp['estado'] == 'diferente':  # antes de a P21 ser aplicada
+        if sp['estado'] == 'diferente':  # versão nova ainda não aplicada no banco
             self.assertEqual(sp['caso'], 'repo_a_frente')
             self.assertEqual(estados['dbo.FN_MINUTOS_JANELA_V2']['caso'], 'repo_a_frente')
         else:

@@ -353,7 +353,7 @@ def _campos_cadastro(campos):
 def criar_programa(campos):
     pid = (campos.get('id') or '').strip() if isinstance(campos.get('id'), str) else ''
     if not cat.RE_ID.match(pid) or len(pid) > cat.TAM_ID:
-        raise ErroCadastro('Identificador inválido: use letras minúsculas, números e hífens (ex.: alerta-raio-v3).')
+        raise ErroCadastro('Identificador inválido: use letras minúsculas, números e hífens (ex.: aviso-chegada-v3).')
     pasta = cat.programas_dir() / pid
     if pasta.exists():
         raise ErroCadastro(f'Já existe o programa {pid}.', 409)

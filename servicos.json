@@ -27,7 +27,8 @@
     "ativo": true,
     "destino": "",
     "horario": "02:00",
-    "manter": 14,
+    "manter": 7,
+    "manter_semanais": 4,
     "manter_local": 3,
     "max_mb_arquivo": 500,
     "ignorar": []
@@ -40,6 +41,18 @@
   "homologacao": {
     "observar_s": 60,
     "max_mb_arquivo": 200
+  },
+  "rede": {
+    "sub_rede": "203.0.113.0/24",
+    "gateway": "203.0.113.1",
+    "dns": "203.0.113.1",
+    "varrer_a_cada_min": 30
+  },
+  "impressoras": {
+    "ler_a_cada_min": 5
+  },
+  "comandos": {
+    "terminal": true
   },
   "servicos": [
     {
@@ -58,6 +71,9 @@
       "pip": [
         "-r requirements.txt"
       ],
+      "env_teste": {
+        "EMAIL_MODO": "log"
+      },
       "legado": "CADASTRO-NF\\app",
       "copiar": [
         ".env",
@@ -82,7 +98,10 @@
       "npm": [
         "ci"
       ],
-      "legado": "Rota\backend",
+      "env_teste": {
+        "DADOS_DIR": "C:\\Servicos\\teste\\dados-rota"
+      },
+      "legado": "Rota\\backend",
       "copiar": [
         ".env",
         "solicitacoes.db",
@@ -115,7 +134,7 @@
       "build_env_teste": {
         "VITE_API_URL": "http://localhost:18012/api"
       },
-      "legado": "Rota\frontend",
+      "legado": "Rota\\frontend",
       "copiar": [],
       "bat": "EXEC-ROTA-FRONTEND.bat",
       "critico": true

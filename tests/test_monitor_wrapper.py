@@ -1,4 +1,4 @@
-"""Reinícios tirados do wrapper.log do WinSW e o cache do monitor (tarefa 1 de docs/melhorias-painel.md).
+"""Reinícios tirados do wrapper.log do WinSW e o cache do monitor.
 
 Rodar da raiz do repositório, com o Python da venv do painel:
     python -m unittest discover -s tests

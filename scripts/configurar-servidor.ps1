@@ -13,8 +13,8 @@
     4. Serviços empresa-<id> de todos os sistemas do servicos.json (instalados e automáticos) e
        serviços de homologação (empresa-<id>-teste) esquecidos.
     5. Regras do Firewall do Windows (grupo "Empresa") para as portas do servicos.json e as extras de
-       servidor.firewall_portas_extras. O script NUNCA liga nem desliga o firewall (Fase 3 é decisão do
-       Carla); com o firewall desligado, regra faltando é só aviso.
+       servidor.firewall_portas_extras. O script NUNCA liga nem desliga o
+       firewall; num perfil sem firewall, regra faltando é só aviso.
     6. Espaço em disco.
 
   Resultado de cada item: OK, AVISO, DIFERENTE (precisa de -Aplicar) ou APLICADO.
@@ -188,7 +188,7 @@ elseif ($Aplicar) {
 } elseif ($ligado.Count) {
     Linha 'DIFERENTE' "firewall ligado e faltam regras para: $($faltam -join ', ') (essas portas estão bloqueadas)"
 } else {
-    Linha 'AVISO' "faltam regras para: $($faltam -join ', ') (firewall desligado: preparar antes da Fase 3 com -Aplicar)"
+    Linha 'AVISO' "faltam regras para: $($faltam -join ', ') (crie com -Aplicar antes de ligar o firewall)"
 }
 
 # --- 6. Disco ---

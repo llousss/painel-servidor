@@ -1,9 +1,10 @@
 """Usuários do próprio painel (perfis) e auditoria de quem fez o quê.
 
-SQLite em <raiz>\\painel\\painel.db: tabelas `usuarios` e `auditoria`.
+SQLite em <raiz>\\painel\\painel.db: tabelas `usuarios`, `auditoria`, `sessoes_painel` e `preferencias` (o que cada
+pessoa ajustou na tela, ex.: a ordem do menu lateral, menu.py).
 
 Perfis (cada um inclui o anterior):
-- leitura: vê tudo, não muda nada (só troca a própria senha);
+- leitura: vê tudo, não muda nada (só a própria senha e a ordem do próprio menu);
 - operador: iniciar/parar/reiniciar, "Já vi", verificar GitHub, gerar build, backup e e-mail de teste;
 - admin: tudo (atualizar/voltar versão, homologação, aba SQL, usuários dos sistemas, reiniciar painel,
   usuários do painel e auditoria).
@@ -13,6 +14,7 @@ usuário "admin". Trocar a senha, o perfil ou desativar encerra as sessões aber
 (campo `versao`, conferido a cada requisição).
 """
 import re
+import secrets
 import sqlite3
 import threading
 from datetime import datetime, timedelta
@@ -63,6 +65,11 @@ def conectar(arq=None):
             id INTEGER PRIMARY KEY AUTOINCREMENT, quando TEXT NOT NULL, login TEXT, ip TEXT,
             acao TEXT NOT NULL, alvo TEXT, detalhe TEXT, status INTEGER);
         CREATE INDEX IF NOT EXISTS auditoria_quando ON auditoria (quando);
+        CREATE TABLE IF NOT EXISTS sessoes_painel (
+            nonce TEXT PRIMARY KEY, login TEXT NOT NULL, inicio TEXT NOT NULL, ativo_em TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS preferencias (
+            login TEXT NOT NULL, chave TEXT NOT NULL, valor TEXT NOT NULL, alterado_em TEXT NOT NULL,
+            PRIMARY KEY (login, chave));
     ''')
     _criados.add(str(arq))
     return conn
@@ -221,6 +228,19 @@ def alterar(login, nome=None, perfil=None, ativo=None, senha=None):
     return obter(login)
 
 
+def senha_confere(login, senha):
+    """Só confere a senha de um usuário ativo (sem mexer em último login): ex.: redigitar para o terminal."""
+    conn = conectar()
+    try:
+        r = conn.execute('SELECT hash, ativo FROM usuarios WHERE login = ?', (login,)).fetchone()
+    finally:
+        conn.close()
+    if r is None:
+        check_password_hash(_HASH_FALSO, senha or '')
+        return False
+    return bool(r['ativo']) and check_password_hash(r['hash'], senha or '')
+
+
 def trocar_propria_senha(login, atual, nova):
     conn = conectar()
     try:
@@ -243,8 +263,33 @@ def remover(login):
                 raise Erro('Precisa sobrar pelo menos um administrador ativo.')
             with conn:
                 conn.execute('DELETE FROM usuarios WHERE login = ?', (login,))
+                conn.execute('DELETE FROM preferencias WHERE login = ?', (login,))
         finally:
             conn.close()
+
+
+# --- preferências de tela ---
+def preferencia(login, chave):
+    conn = conectar()
+    try:
+        r = conn.execute('SELECT valor FROM preferencias WHERE login = ? AND chave = ?', (login, chave)).fetchone()
+        return r['valor'] if r else None
+    finally:
+        conn.close()
+
+
+def guardar_preferencia(login, chave, valor):
+    """valor None apaga (volta ao padrão)."""
+    conn = conectar()
+    try:
+        with conn:
+            if valor is None:
+                conn.execute('DELETE FROM preferencias WHERE login = ? AND chave = ?', (login, chave))
+            else:
+                conn.execute('INSERT OR REPLACE INTO preferencias (login, chave, valor, alterado_em) VALUES (?, ?, ?, ?)',
+                             (login, chave, valor, _agora()))
+    finally:
+        conn.close()
 
 
 def pode(perfil, minimo):
@@ -267,15 +312,20 @@ def registrar(login, ip, acao, alvo=None, detalhe=None, status=None):
         logging.getLogger(__name__).exception('Falha ao gravar a auditoria')
 
 
-def auditoria(limite=200, login=None, texto=None, desde=None):
+def auditoria(limite=200, login=None, texto=None, desde=None, acoes=()):
+    """`acoes`: códigos de ação que também valem para o `texto` (a tela mostra "Entrou", o banco guarda "login")."""
     sql, args = 'SELECT * FROM auditoria WHERE 1=1', []
     if login:
         sql += ' AND login = ?'
         args.append(login)
     if texto:
-        sql += " AND (acao LIKE ? ESCAPE '\\' OR alvo LIKE ? ESCAPE '\\' OR detalhe LIKE ? ESCAPE '\\')"
+        sql += " AND (acao LIKE ? ESCAPE '\\' OR alvo LIKE ? ESCAPE '\\' OR detalhe LIKE ? ESCAPE '\\'"
         t = '%' + texto.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
         args += [t, t, t]
+        if acoes:
+            sql += f" OR acao IN ({', '.join('?' * len(acoes))})"
+            args += acoes
+        sql += ')'
     if desde:
         sql += ' AND quando >= ?'
         args.append(desde)
@@ -284,6 +334,67 @@ def auditoria(limite=200, login=None, texto=None, desde=None):
     conn = conectar()
     try:
         return [dict(r) for r in conn.execute(sql, args)]
+    finally:
+        conn.close()
+
+
+# --- sessões do painel ---
+# O cookie leva só um nonce; a sessão vale enquanto o nonce estiver aqui. "Sair" apaga o nonce (o cookie
+# copiado antes não volta a valer), e a sessão vence em SESSAO_MAXIMA desde o login ou em SESSAO_OCIOSA sem
+# uso de verdade (as consultas automáticas da tela a cada 5 s não contam: ver app._interativo).
+SESSAO_MAXIMA = timedelta(hours=12)
+SESSAO_OCIOSA = timedelta(hours=4)
+_ATIVO_GRAVAR = timedelta(minutes=1)  # grava o "ativo_em" no máximo uma vez por minuto por sessão
+
+
+def abrir_sessao(login, agora=None):
+    agora = agora or datetime.now()
+    nonce = secrets.token_urlsafe(32)
+    conn = conectar()
+    try:
+        with conn:
+            conn.execute('DELETE FROM sessoes_painel WHERE inicio < ? OR ativo_em < ?',
+                         ((agora - SESSAO_MAXIMA).isoformat(timespec='seconds'),
+                          (agora - SESSAO_OCIOSA).isoformat(timespec='seconds')))
+            iso = agora.isoformat(timespec='seconds')
+            conn.execute('INSERT INTO sessoes_painel (nonce, login, inicio, ativo_em) VALUES (?, ?, ?, ?)',
+                         (nonce, login, iso, iso))
+        return nonce
+    finally:
+        conn.close()
+
+
+def conferir_sessao(nonce, login, interativo, agora=None):
+    """A sessão ainda vale? Com `interativo`, marca o uso (só a cada minuto). Vencida é apagada."""
+    if not nonce or not isinstance(nonce, str):
+        return False
+    agora = agora or datetime.now()
+    conn = conectar()
+    try:
+        r = conn.execute('SELECT login, inicio, ativo_em FROM sessoes_painel WHERE nonce = ?', (nonce,)).fetchone()
+        if not r or r['login'] != login:
+            return False
+        inicio, ativo = datetime.fromisoformat(r['inicio']), datetime.fromisoformat(r['ativo_em'])
+        if agora - inicio > SESSAO_MAXIMA or agora - ativo > SESSAO_OCIOSA:
+            with conn:
+                conn.execute('DELETE FROM sessoes_painel WHERE nonce = ?', (nonce,))
+            return False
+        if interativo and agora - ativo >= _ATIVO_GRAVAR:
+            with conn:
+                conn.execute('UPDATE sessoes_painel SET ativo_em = ? WHERE nonce = ?',
+                             (agora.isoformat(timespec='seconds'), nonce))
+        return True
+    finally:
+        conn.close()
+
+
+def fechar_sessao(nonce):
+    if not nonce or not isinstance(nonce, str):
+        return
+    conn = conectar()
+    try:
+        with conn:
+            conn.execute('DELETE FROM sessoes_painel WHERE nonce = ?', (nonce,))
     finally:
         conn.close()
 

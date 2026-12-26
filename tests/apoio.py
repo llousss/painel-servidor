@@ -17,4 +17,5 @@ def logar(sess, perfil='admin', login=None):
     u = garantir_usuario(login or f'teste-{perfil}', perfil)
     sess['login'] = u['login']
     sess['versao'] = u['versao']
+    sess['nonce'] = contas.abrir_sessao(u['login'])
     return u

@@ -15,7 +15,7 @@
     <input id="login" name="login" type="text" value="{{ login or '' }}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="30" required {% if not login %}autofocus{% endif %}>
     <label for="senha">Senha</label>
     <input id="senha" name="senha" type="password" autocomplete="current-password" required {% if login %}autofocus{% endif %}>
-    {% if erro %}<p class="erro">{{ erro }}</p>{% endif %}
+    {% if erro %}<p class="erro" role="alert">{{ erro }}</p>{% endif %}
     <button type="submit" class="btn primario">Entrar</button>
   </form>
 </main>

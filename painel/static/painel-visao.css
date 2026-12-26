@@ -1,0 +1,152 @@
+/* Visão geral (painel.js: números, "Precisa de atenção" e lista de sistemas). Classes próprias (vg-): .resumo e
+   .atencao são da aba SQL. Níveis como nivel-erro / nivel-alerta. Cor só na exceção: o normal fica neutro. */
+#aba-sistemas { display: flex; flex-direction: column; gap: 12px; }
+.vg-so-leitor { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.vg-seta { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--suave); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* números: um cartão com sete células; o vão de 1 px deixa a cor da borda aparecer como divisória */
+.vg-numeros { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--borda); overflow: hidden; }
+.vg-numero {
+  position: relative; min-width: 0; height: 64px; margin: 0; padding: 8px 16px 0; border: 0; text-align: left;
+  font: inherit; color: inherit; background: var(--superficie); display: flex; flex-direction: column;
+}
+button.vg-numero { cursor: pointer; }
+button.vg-numero:hover { background: var(--superficie-2); }
+.vg-numero:focus-visible { outline-offset: -2px; }
+.vg-numero-rotulo { font-size: 12.5px; color: var(--suave); font-weight: 500; white-space: nowrap; }
+.vg-numero-linha { display: flex; align-items: baseline; gap: 7px; min-width: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.vg-numero-linha .ponto { align-self: center; }
+.vg-numero-valor { font-size: 19px; font-weight: 650; line-height: 1.25; }
+.vg-numero-detalhe { min-width: 0; font-size: 12.5px; color: var(--suave); overflow: hidden; text-overflow: ellipsis; }
+.vg-numero-barra { position: absolute; left: 16px; right: 16px; bottom: 7px; height: 3px; border-radius: 2px; overflow: hidden; background: var(--superficie-3); }
+.vg-numero-barra > span { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--fraco); transition: width .6s ease; }
+.vg-numero.nivel-alerta .vg-numero-valor { color: var(--alerta); }
+.vg-numero.nivel-erro .vg-numero-valor { color: var(--erro); }
+.vg-numero.nivel-alerta .vg-numero-barra > span { background: var(--alerta); }
+.vg-numero.nivel-erro .vg-numero-barra > span { background: var(--erro); }
+
+/* "Precisa de atenção": o cabeçalho inteiro abre e recolhe */
+.vg-atencao { overflow: hidden; }
+.vg-atencao h2 { font: inherit; }
+.vg-atencao-topo {
+  display: flex; align-items: center; gap: 12px; width: 100%; height: 44px; padding: 0 16px; border: 0;
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.vg-atencao-topo:hover { background: var(--superficie-2); }
+.vg-atencao-topo:focus-visible { outline-offset: -2px; }
+.vg-atencao-topo .vg-seta { transition: transform .18s; }
+.vg-atencao-topo[aria-expanded="true"] .vg-seta { transform: rotate(180deg); }
+.vg-atencao-resumo { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+.vg-atencao-resumo strong { font-weight: 650; white-space: nowrap; }
+.vg-atencao-total { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--superficie-3); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.vg-atencao-previa { flex: 1; min-width: 0; color: var(--suave); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vg-atencao-lista { list-style: none; margin: 0; padding: 0; max-height: min(45vh, 400px); overflow-y: auto; overscroll-behavior: contain; }
+.vg-atencao-lista li { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 5px 16px; border-top: 1px solid var(--borda); }
+.vg-atencao-texto { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.vg-atencao-texto strong { font-weight: 600; margin-right: 4px; }
+.vg-atencao-texto .suave { font-size: 13px; }
+.vg-atencao-acoes { display: flex; gap: 6px; flex: none; }
+.vg-atencao-acoes:empty { display: none; }
+
+/* filtros e busca: presos abaixo do topo e do aviso de conexão (--conexao-h, painel.js). O respiro de cima e de
+   baixo faz parte do fundo opaco, sem aumentar o espaço entre os blocos. */
+.vg-filtros {
+  position: sticky; top: calc(var(--topo-h) + var(--conexao-h, 0px)); z-index: 10; margin: -6px -4px; padding: 6px 4px;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--fundo);
+  scroll-margin-top: calc(var(--conexao-h, 0px) - 12px);
+}
+.vg-busca { position: relative; flex: 0 1 280px; min-width: 160px; }
+.vg-busca input[type=search] { width: 100%; }
+.vg-busca kbd {
+  position: absolute; right: 9px; top: 50%; transform: translateY(-50%); padding: 0 6px; pointer-events: none;
+  border: 1px solid var(--borda-forte); border-radius: 4px; color: var(--suave); font: 12px Consolas, "Cascadia Mono", monospace;
+}
+.vg-busca input:focus + kbd, .vg-busca input:not(:placeholder-shown) + kbd { display: none; }
+
+/* lista de sistemas */
+.vg-grupos { display: flex; flex-direction: column; gap: 16px; }
+.vg-grupo-titulo { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; color: var(--suave); }
+.vg-grupo-titulo h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; font-weight: 650; }
+.vg-grupo-titulo span { font-size: 12.5px; }
+.vg-lista { overflow: hidden; }
+.vg-sis {
+  display: grid; align-items: center; gap: 14px; min-height: 46px; padding: 4px 16px; border-top: 1px solid var(--borda); cursor: pointer;
+  /* A coluna das ações tem largura fixa: cada linha é um grid próprio, e uma coluna "auto" desalinharia as outras
+     conforme o botão ("Em andamento…" é mais largo que "Reiniciar"). */
+  grid-template-columns: 10px minmax(210px, 2.2fr) minmax(180px, 1.7fr) 72px minmax(110px, .9fr) minmax(150px, 1.2fr) 154px;
+}
+.vg-sis:first-child { border-top: 0; }
+.vg-sis.nivel-alerta { background: color-mix(in srgb, var(--alerta-fundo) 50%, var(--superficie)); }
+.vg-sis.nivel-erro { background: color-mix(in srgb, var(--erro-fundo) 65%, var(--superficie)); }
+.vg-sis:not(.externo):hover { background: var(--superficie-2); }
+.vg-sis.nivel-alerta:not(.externo):hover { background: var(--alerta-fundo); }
+.vg-sis.nivel-erro:not(.externo):hover { background: var(--erro-fundo); }
+.vg-sis.selecionado, .vg-sis.selecionado:not(.externo):hover { background: var(--primaria-fundo); }
+.vg-sis:focus-visible { outline: 2px solid var(--primaria); outline-offset: -2px; } /* a lista tem overflow: hidden */
+.vg-sis.externo { cursor: default; }
+.vg-sis > * { min-width: 0; }
+/* Foco pelo teclado: a linha para abaixo dos filtros presos, não atrás deles. */
+.vg-sis, .vg-sis :is(a, button) { scroll-margin-top: calc(var(--conexao-h, 0px) + 50px); }
+.vg-sis-nome { display: flex; align-items: center; gap: 8px; }
+.vg-sis-nome strong { font-weight: 600; }
+.vg-sis-nome .selo { flex: none; }
+.vg-sis-nome .selo.usuarios { color: color-mix(in srgb, var(--ok) 85%, var(--texto)); }
+.vg-sis-nome strong, .vg-sis-nome .suave { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vg-sis-nome .suave { flex: 1 1 0; min-width: 0; font-size: 12.5px; }
+.vg-sis.externo .vg-sis-nome strong { flex: none; max-width: 100%; }
+.vg-sis-estado { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.estado-txt { font-weight: 600; font-size: 13.5px; }
+.estado-txt.ok { color: var(--ok); }
+.estado-txt.alerta { color: var(--alerta); }
+.estado-txt.erro { color: var(--erro); }
+.estado-txt.neutro { color: var(--neutro); }
+.vg-sis-porta, .vg-sis-recursos { font-size: 13px; color: var(--suave); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vg-sis-porta { display: flex; gap: 4px; flex-wrap: wrap; }
+.vg-sis-porta a { font-weight: 500; }
+.vg-sis-versao { display: flex; gap: 2px 6px; align-items: center; flex-wrap: wrap; }
+.vg-sis-versao code { color: var(--suave); }
+.vg-sis-acoes { display: flex; gap: 4px; justify-content: flex-end; align-items: center; }
+.vg-ir { flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 7px; background: none; display: grid; place-items: center; cursor: pointer; }
+.vg-ir:hover { background: var(--superficie-3); }
+#aba-sistemas > .rodape { margin: 0; }
+
+/* @container conteudo = largura ao lado do menu lateral, não a da janela. */
+@container conteudo (max-width: 1180px) {
+  /* 4 células de operação em cima e 3 da máquina embaixo, sem buraco */
+  .vg-numeros { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .vg-numero { grid-column: span 3; }
+  .vg-numero:nth-child(n+5) { grid-column: span 4; }
+  .vg-sis { grid-template-columns: 10px minmax(170px, 2fr) minmax(150px, 1.5fr) 64px minmax(130px, 1fr) 154px; }
+  .vg-sis-recursos { display: none; }
+}
+@container conteudo (max-width: 800px) {
+  .vg-sis { grid-template-columns: 10px minmax(0, 1fr) auto; gap: 1px 12px; min-height: 58px; padding: 8px 12px 8px 16px; align-content: center; }
+  .vg-sis > .ponto { grid-row: 1; }
+  .vg-sis-estado { grid-column: 2; grid-row: 2; }
+  .vg-sis-porta, .vg-sis-versao { display: none; }
+  .vg-sis-acoes { grid-column: 3; grid-row: 1 / 3; }
+  .vg-sis-acoes .btn, .vg-ir { min-height: 40px; }
+  .vg-ir { width: 40px; }
+  .vg-atencao-texto .suave { display: block; }
+}
+@container conteudo (max-width: 600px) {
+  .vg-numeros { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vg-numero, .vg-numero:nth-child(n+5) { grid-column: auto; padding: 7px 12px 0; }
+  .vg-numero:last-child { grid-column: 1 / -1; }
+  .vg-numero-barra { left: 12px; right: 12px; }
+  .vg-atencao-topo { padding: 0 12px; }
+  .vg-atencao-previa { display: none; }
+  .vg-atencao-lista li { flex-wrap: wrap; padding: 8px 12px; }
+  .vg-atencao-texto { flex-basis: calc(100% - 24px); }
+  .vg-atencao-acoes { margin-left: 22px; flex-wrap: wrap; }
+  .vg-atencao-acoes .btn { min-height: 40px; }
+  /* Presos no topo, os filtros cobririam boa parte da tela. */
+  .vg-filtros { position: static; flex-direction: column; align-items: stretch; gap: 8px; }
+  .vg-filtros .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .vg-filtros .chip { flex: none; min-height: 40px; }
+  .vg-busca { flex: none; }
+  .vg-busca input[type=search] { min-height: 40px; }
+  .vg-busca kbd { display: none; }
+  .vg-sis { padding: 8px 8px 8px 12px; }
+}
+@media (prefers-reduced-motion: reduce) { .vg-numero-barra > span, .vg-atencao-topo .vg-seta { transition: none; } }

@@ -6,19 +6,43 @@ let sessoesDados = null;
 let sessoesFoco = null; // sistema a destacar ao abrir pela visão geral (selo "N usuários")
 let uaFiltro = lembrar('ua-filtro', 'ativos');
 let uaBusca = '';
+let sessoesLendo = false;   // leitura em andamento: o automático de 5 s não empilha outra com o servidor lento
+let sessoesErro = null;     // última leitura falhou: a tela continua com a anterior e o rodapé diz desde quando
+let sessoesLidoEm = null;
 
 function abrirAbaSessoes() {
   carregarSessoes();
 }
 
 async function carregarSessoes() {
+  if (sessoesLendo) return;
+  sessoesLendo = true;
   try {
     sessoesDados = await api('/api/sessoes');
+    sessoesErro = null;
+    sessoesLidoEm = new Date();
     desenharSessoes();
   } catch (e) {
     sessoesFoco = null;
-    trocarHtml($('#ua-sistemas'), `<div class="cartao ua-vazio"><p class="erro">${esc(e.message)}</p></div>`);
+    sessoesErro = e.message;
+    // Com uma leitura anterior na tela, uma falha passageira não apaga a lista: só o rodapé avisa.
+    if (sessoesDados) desenharRodapeSessoes();
+    else trocarHtml($('#ua-sistemas'), `<div class="cartao ua-vazio"><p class="erro">${esc(e.message)}</p></div>`);
+  } finally {
+    sessoesLendo = false;
   }
+}
+
+function desenharRodapeSessoes() {
+  const d = sessoesDados;
+  const rodape = $('#ua-rodape');
+  if (!d) { rodape.textContent = ''; return; }
+  const coleta = data(d.atualizado) ? ` (última coleta ${dataHora(d.atualizado)})` : ' (primeira coleta ainda não terminou)';
+  const regra = `Ativo = algum sinal nos últimos ${Math.round(d.janela_ativo / 60)} min; parados saem da lista depois de ${Math.round(d.janela_lista / 60)} min.`;
+  rodape.textContent = sessoesErro
+    ? `Sem atualizar desde ${sessoesLidoEm ? hora(sessoesLidoEm) : '—'}: ${sessoesErro.replace(/[.\s]+$/, '')}. Tentando de novo a cada 5 s. ${regra}`
+    : `Atualiza sozinho a cada 5 s${coleta}. ${regra}`;
+  rodape.classList.toggle('c-alerta', !!sessoesErro);
 }
 
 function sinal(iso) {
@@ -109,8 +133,7 @@ function desenharSessoes() {
     ? `<div class="ua-grade">${visiveis.map(cartaoSistema).join('')}</div>`
     : `<div class="cartao ua-vazio"><p><strong>${uaBusca ? 'Ninguém encontrado com essa busca.' : 'Ninguém usando os sistemas agora.'}</strong></p>
         <p class="suave">${uaFiltro === 'ativos' && !uaBusca ? 'Use "Incluir parados" para ver quem usou nos últimos 15 min.' : ''}</p></div>`);
-  $('#ua-rodape').textContent = `Atualiza sozinho a cada 5 s (última coleta ${dataHora(d.atualizado)}). `
-    + `Ativo = algum sinal nos últimos ${Math.round(d.janela_ativo / 60)} min; parados saem da lista depois de ${Math.round(d.janela_lista / 60)} min.`;
+  desenharRodapeSessoes();
 
   if (sessoesFoco) {
     const el = document.querySelector(`[data-ua-sis="${CSS.escape(sessoesFoco)}"]`);
@@ -126,7 +149,7 @@ function desenharSessoes() {
 function definirFiltroUa(novo) {
   uaFiltro = novo;
   guardar('ua-filtro', novo);
-  $$('[data-ua-filtro]').forEach((c) => c.classList.toggle('ativo', c.dataset.uaFiltro === novo));
+  $$('[data-ua-filtro]').forEach((c) => marcar(c, c.dataset.uaFiltro === novo));
   desenharSessoes();
 }
 
@@ -134,7 +157,7 @@ $$('[data-ua-filtro]').forEach((c) => c.addEventListener('click', () => definirF
 $('#ua-busca').addEventListener('input', (ev) => { uaBusca = ev.target.value.trim().toLowerCase(); desenharSessoes(); });
 definirFiltroUa(uaFiltro === 'todos' ? 'todos' : 'ativos');
 
-setInterval(() => { if (!document.hidden && abaAtual === 'usuarios') carregarSessoes(); }, 5000);
+setInterval(() => { if (!document.hidden && abaAtual === 'usuarios') carregarSessoes(); }, 8000);
 
 // A aba pode ter ficado guardada como a última aberta (painel.js abriu antes deste arquivo carregar).
 // Perfil leitura não vê a aba (só o número na visão geral).

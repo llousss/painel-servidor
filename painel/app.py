@@ -8,7 +8,10 @@ Uso:
 """
 import codecs
 import getpass
+import gzip
+import hashlib
 import io
+import json
 import logging
 import os
 import re
@@ -36,15 +39,24 @@ ARQUIVOS_ENV = configuracao.carregar(config.PAINEL_DIR)
 import acoes  # noqa: E402
 import agenda as agenda_mod  # noqa: E402
 import alertas as alertas_mod  # noqa: E402
+import atencao  # noqa: E402
 import backup  # noqa: E402
 import boots  # noqa: E402
 import catalogo_sql  # noqa: E402
 import ci  # noqa: E402
+import comandos  # noqa: E402
 import contas  # noqa: E402
+import drive  # noqa: E402
 import historico  # noqa: E402
 import homologacao  # noqa: E402
+import menu  # noqa: E402
 import monitor as monitor_mod  # noqa: E402
 import notificacoes  # noqa: E402
+import rede  # noqa: E402
+import rede_migracao  # noqa: E402
+import rede_inventario  # noqa: E402
+import rede_impressoras  # noqa: E402
+import rede_aparelhos  # noqa: E402
 import relatorio  # noqa: E402
 import sessoes as sessoes_mod  # noqa: E402
 import sql_escrita  # noqa: E402
@@ -65,7 +77,7 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE='Strict',
     SESSION_COOKIE_NAME='painel_empresa',
-    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+    PERMANENT_SESSION_LIFETIME=contas.SESSAO_MAXIMA,  # o servidor confere de verdade (contas.conferir_sessao)
     MAX_CONTENT_LENGTH=64 * 1024,
 )
 
@@ -93,18 +105,58 @@ def _apos_tarefa(t):
 fila = tarefas.Fila(config.dados_dir() / 'tarefas', ao_terminar=_apos_tarefa)
 alertas = alertas_mod.Alertas()
 agenda = agenda_mod.Agenda(mon, fila, alertas)
+
+
+def _parado_pelo_painel(sid):
+    """A última ação de serviço em `sid` foi um "Parar" que deu certo (não caiu sozinho)."""
+    ultima = fila.listar(limite=1, filtro=lambda t: t['tipo'] in acoes.ACOES_WINSW and f'servico:{sid}' in t['alvos'])
+    return bool(ultima) and ultima[0]['tipo'] == 'parar' and ultima[0]['status'] == 'ok'
+
+
+acoes.foi_parado_pelo_painel = _parado_pelo_painel
+
+
+def _avisar_interrompidas():
+    """Na subida: o que o reinício anterior deixou pela metade vira aviso (e o teste "preparando", "falhou")."""
+    homologacao.reconciliar(lambda tid: bool(tid) and (fila.obter(tid) or {}).get('status') in tarefas.ATIVAS)
+    for tid in fila.interrompidas:
+        t = fila.obter(tid)
+        if t and t['tipo'] in AVISAR_FALHA:
+            alertas.evento('erro', f"{AVISAR_FALHA[t['tipo']]} interrompida: {t['titulo']}",
+                           'O painel foi reiniciado no meio. Confira o sistema e use "Voltar" ou "Refazer" na aba Tarefas.')
+
+
+_avisar_interrompidas()
 _falhas = {}
 _falhas_lock = threading.Lock()
 
 # Perfil mínimo por rota (contas.py). GET: leitura, menos GET_ADMIN. POST: admin, menos as listadas.
-POST_QUALQUER = {'logout', 'api_minha_senha'}
+POST_QUALQUER = {'logout', 'api_minha_senha', 'api_meu_menu'}
 POST_OPERADOR = {'api_acao_servico', 'api_erros_vistos', 'api_verificar', 'api_gerar_build', 'api_backup_agora',
                  'api_backup_testar', 'api_alerta_teste', 'api_relatorio_enviar', 'api_conferir_servidor',
-                'api_whatsapp_resposta', 'api_whatsapp_enviar'}
-GET_ADMIN = {'api_contas', 'api_auditoria'}
-# api_sessoes: nome, IP e máquina de quem está usando cada sistema; WhatsApp: conversas e arquivos dos motoristas
-GET_OPERADOR = {'api_sessoes', 'api_whatsapp_conversas', 'api_whatsapp_conversa', 'api_whatsapp_midia'}
-CAMPOS_SECRETOS = {'senha', 'atual', 'nova', 'repetir'}
+                'api_whatsapp_resposta', 'api_whatsapp_enviar', 'api_comando', 'api_rede_ip', 'api_rede_varrer',
+                 'api_rede_impressoras_ler', 'api_rede_migracao_acao', 'api_rede_migracao_preparo', 'api_rede_inventario_dispositivo'}
+# GET: perfil de cada rota, em lista explícita. Rota GET que não estiver em nenhuma lista fica só para admin
+# (o teste tests/test_perfis.py exige que toda rota nova entre numa delas).
+# Leitura: estado, histórico, tarefas (sem a saída), operação, builds (sem baixar), rede e o resumo do WhatsApp.
+GET_LEITURA = {'index', 'api_estado', 'api_eu', 'api_historico', 'api_tarefas', 'api_operacao', 'api_relatorio',
+               'api_builds', 'api_rede', 'api_rede_impressoras', 'api_rede_inventario',
+               'api_rede_migracoes', 'api_rede_aparelhos',
+               'api_whatsapp_eventos', 'api_whatsapp_falhas', 'api_whatsapp_perguntas', 'api_whatsapp_resumo',
+               'api_whatsapp_templates'}
+# api_sessoes: nome, IP e máquina de quem está usando cada sistema; WhatsApp: conversas e arquivos dos motoristas.
+# Logs dos sistemas e do painel e a saída das tarefas: caminhos, nomes e erros internos (só admin).
+GET_OPERADOR = {'api_sessoes', 'api_whatsapp_conversas', 'api_whatsapp_conversa', 'api_whatsapp_midia', 'api_comandos',
+                'api_logs', 'api_log', 'api_baixar_log', 'api_tarefa_log', 'baixar_build', 'api_rede_migracao_powershell'}
+# Aba SQL (definições, scripts e anexos do banco do ERP) e usuários dos sistemas: só administrador, como no README.
+GET_ADMIN = {'api_contas', 'api_auditoria', 'api_usuarios', 'api_sql_buscar', 'api_sql_catalogo', 'api_sql_descobrir',
+             'api_sql_objeto', 'api_sql_definicao', 'api_sql_anexo', 'api_sql_comparar', 'api_sql_historico',
+             'api_sql_script', 'api_sql_texto', 'api_sql_versao'}
+# Entre serviços do próprio servidor (sem sessão): só do 127.0.0.1 e com o token do .env (_token_de_servico).
+SERVICO = {'api_servico_impressoras'}
+SERVICO_TOKEN_MIN = 32
+# Fora do resumo genérico da auditoria: senhas, e os parâmetros/texto da aba Comandos (a rota grava a sua versão).
+CAMPOS_SECRETOS = {'senha', 'atual', 'nova', 'repetir', 'parametros', 'comando'}
 
 
 # --- segurança ---
@@ -139,10 +191,18 @@ def _usuario_da_sessao():
     if not login:
         return None
     u = contas.obter(login)
-    if not u or not u['ativo'] or u['versao'] != session.get('versao'):
+    if (not u or not u['ativo'] or u['versao'] != session.get('versao')
+            or not contas.conferir_sessao(session.get('nonce'), login, _interativo())):
         session.clear()
         return None
     return u
+
+
+def _interativo():
+    """A requisição é uso de verdade (conta para o tempo ocioso)? As consultas automáticas da tela não são: a
+    tela só manda X-Painel-Ativo quando a pessoa mexeu (clique, tecla, rolagem) há pouco."""
+    return (request.method == 'POST' or request.endpoint in ('index', 'baixar_build', 'api_baixar_log')
+            or request.headers.get('X-Painel-Ativo') == '1')
 
 
 def _perfil_minimo():
@@ -150,15 +210,26 @@ def _perfil_minimo():
         if request.endpoint in POST_QUALQUER:
             return 'leitura'
         return 'operador' if request.endpoint in POST_OPERADOR else 'admin'
-    if request.endpoint in GET_ADMIN:
-        return 'admin'
-    return 'operador' if request.endpoint in GET_OPERADOR else 'leitura'
+    if request.endpoint in GET_LEITURA:
+        return 'leitura'
+    return 'operador' if request.endpoint in GET_OPERADOR else 'admin'  # GET_ADMIN e rota esquecida
+
+
+def _token_de_servico():
+    """Pedido de outro sistema deste servidor (o de chamados): conexão local e o token certo.
+    Se um dia o painel ficar atrás de um proxy nesta máquina, bloquear /api/servico/ nele: tudo chegaria como local."""
+    esperado = os.environ.get('PAINEL_CHAMADOS_TOKEN', '').strip()
+    enviado = request.headers.get('X-Painel-Token', '')
+    return (len(esperado) >= SERVICO_TOKEN_MIN and request.remote_addr in ('127.0.0.1', '::1')
+            and secrets.compare_digest(enviado.encode(), esperado.encode()))
 
 
 @app.before_request
 def proteger():
     if request.endpoint in ('login', 'static'):
         return None
+    if request.endpoint in SERVICO:
+        return None if _token_de_servico() else (jsonify(erro='Não autorizado.'), 401)
     u = _usuario_da_sessao()
     if not u:
         if request.path.startswith('/api/'):
@@ -197,6 +268,8 @@ def _resumo_pedido(status):
         pass
     if g.get('auditoria_extra'):  # o que a rota quer deixar na auditoria (ex.: resultado da resposta no WhatsApp)
         partes.append(g.auditoria_extra)
+    if g.get('auditoria_tarefa'):  # o resultado final da tarefa aparece na auditoria (api_auditoria)
+        partes.append(f'tarefa_criada={g.auditoria_tarefa}')
     return ' '.join(partes)
 
 
@@ -244,17 +317,23 @@ def login():
             elif u:
                 with _falhas_lock:
                     _falhas.pop(ip, None)
+                contas.fechar_sessao(session.get('nonce'))  # login de novo no mesmo navegador: a anterior acaba
                 session.clear()
                 session.permanent = True
                 session['login'] = u['login']
                 session['versao'] = u['versao']
+                session['nonce'] = contas.abrir_sessao(u['login'])
                 _csrf()
                 log.info('Login de %s (%s)', u['login'], ip)
                 contas.registrar(u['login'], ip, 'login', status=200)
                 return redirect(url_for('index'))
             else:
-                log.warning('Login errado de %s como %r (%d)', ip, tentado, falhas)
-                contas.registrar(tentado or None, ip, 'login_falhou', status=401)
+                # O texto tentado só vai para o log e a auditoria se for um usuário que existe: quem digita a
+                # senha no campo do usuário não deixa a senha gravada (só admin).
+                existe = bool(tentado) and contas.obter(tentado) is not None
+                quem = f'usuário {tentado}' if existe else 'usuário que não existe'
+                log.warning('Login errado de %s: %s (%d)', ip, quem, falhas)
+                contas.registrar(tentado if existe else None, ip, 'login_falhou', status=401)
                 time.sleep(1)
                 erro = 'Usuário ou senha incorretos.'
     lembrado = request.form.get('login', '') if request.method == 'POST' else ''
@@ -264,6 +343,7 @@ def login():
 @app.post('/logout')
 def logout():
     sessoes.sair_painel(g.usuario['login'], _ip())
+    contas.fechar_sessao(session.get('nonce'))  # o cookie, mesmo copiado, não vale mais
     session.clear()
     return redirect(url_for('login'))
 
@@ -286,6 +366,15 @@ def api_minha_senha():
     u = contas.trocar_propria_senha(g.usuario['login'], d.get('atual'), d.get('nova'))
     session['versao'] = u['versao']  # esta sessão continua; as outras do mesmo usuário caem
     return jsonify(ok=True)
+
+
+@app.post('/api/eu/menu')
+def api_meu_menu():
+    """Ordem do menu lateral de quem está logado: {"ordem": [ids]} ou {"ordem": null} para a padrão."""
+    d = _json()
+    if 'ordem' not in d:
+        abort(400, description='Falta a ordem do menu.')
+    return jsonify(ordem=menu.salvar(g.usuario['login'], d['ordem']))
 
 
 @app.get('/api/contas')
@@ -321,18 +410,32 @@ def api_contas_acao():
     return jsonify(usuarios=contas.listar())
 
 
+RE_ACAO_AUDITORIA = re.compile(r'^(?:negado:)?[a-z0-9_]{1,60}$')
+RE_TAREFA_CRIADA = re.compile(r'\btarefa_criada=(\d{8}-\d{6}-[0-9a-f]{4})\b')
+
+
 @app.get('/api/auditoria')
 def api_auditoria():
+    """O pedido (quem, o quê, HTTP) e, quando ele virou tarefa, como a tarefa terminou."""
     a = request.args
-    return jsonify(registros=contas.auditoria(a.get('limite', 300, type=int), a.get('login') or None,
-                                              (a.get('texto') or '')[:80] or None),
-                   usuarios=[u['login'] for u in contas.listar()])
+    registros = contas.auditoria(a.get('limite', 300, type=int), a.get('login') or None,
+                                 (a.get('texto') or '')[:80] or None,
+                                 acoes=[x for x in a.getlist('acao')[:200] if RE_ACAO_AUDITORIA.match(x)])
+    for r in registros:
+        m = RE_TAREFA_CRIADA.search(r.get('detalhe') or '')
+        if m:
+            r['detalhe'] = RE_TAREFA_CRIADA.sub('', r['detalhe']).strip()
+            t = fila.obter(m.group(1))
+            r['tarefa'] = ({k: t.get(k) for k in ('id', 'titulo', 'status', 'resultado', 'fim')}
+                           | {'voltou_automatico': bool((t.get('meta') or {}).get('voltou_automatico'))}) if t \
+                else {'id': m.group(1), 'status': 'apagada'}
+    return jsonify(registros=registros, usuarios=[u['login'] for u in contas.listar()])
 
 
 # --- páginas ---
 @app.get('/')
 def index():
-    return render_template('index.html')
+    return render_template('index.html', itens_menu=menu.itens_de(g.usuario['login']))
 
 
 # --- estado ---
@@ -380,9 +483,15 @@ def api_estado():
                        'ci': {'local': ci.em_cache(repo, (v or {}).get('sha')),
                               'remoto': ci.em_cache(repo, (v or {}).get('remoto_sha'))},
                        'homologacao': homolog.get(repo),
-                       'homologavel': [s['id'] for s in svcs if not s.get('painel') and (s.get('porta_teste') or not s.get('porta'))]}
+                       'homologavel': [s['id'] for s in svcs if not homologacao.motivo_sem_teste(s)],
+                       'sem_teste': {s['id']: homologacao.motivo_sem_teste(s) for s in svcs
+                                     if not s.get('painel') and homologacao.motivo_sem_teste(s)}}
+    recentes = fila.listar()
     ativas = [{k: t[k] for k in ('id', 'titulo', 'status', 'inicio', 'tipo')}
-              for t in fila.listar() if t['status'] in ('fila', 'rodando')]
+              for t in recentes if t['status'] in ('fila', 'rodando') and _ve_tarefa(t)]
+    # Mesma base dos alertas por e-mail (agenda.condicoes), mais o que só a tela mostra (atencao.py).
+    conds = agenda.condicoes(datetime.now(), snap, tela=True) if snap.get('atualizado') else None
+    lista_atencao = atencao.montar(conds, snap, config.servicos(), repos, homolog, recentes) if conds is not None else []
     # Fora do gerenciador: só leitura (nenhuma rota de ação aceita esses ids).
     externos = [{'id': e['id'], 'nome': e.get('nome') or e['id'], 'observacao': e.get('observacao'),
                  'status': snap['externos'].get(e['id'], {})} for e in config.externos()]
@@ -391,7 +500,8 @@ def api_estado():
                    painel_servico=acoes.rodando_como_servico(), externos=externos,
                    boot_resumo=snap['boot_resumo'], reinicio_diario=config.reinicio_diario(),
                    busca_github=snap['busca'], eu={k: g.usuario[k] for k in ('login', 'nome', 'perfil')},
-                   alertas_ativos=len(alertas.publico()['ativos']), usuarios_ativos=_resumo_sessoes())
+                   alertas_ativos=len(alertas.publico()['ativos']), usuarios_ativos=_resumo_sessoes(),
+                   atencao=lista_atencao, agora=datetime.now().isoformat(timespec='seconds'))
 
 
 # --- usuários ativos agora (sessoes.py) ---
@@ -421,6 +531,7 @@ def _enfileirar(*args, **kwargs):
         t = fila.enfileirar(*args, **kwargs)
     except tarefas.Ocupado as e:
         return jsonify(erro=str(e), tarefa=e.tarefa), 409
+    g.auditoria_tarefa = t['id']
     return jsonify(tarefa=t), 202
 
 
@@ -467,7 +578,10 @@ def api_acao_servico(sid, acao):
     if acao != 'iniciar':
         _exigir_confirmacao(s.get('critico'), s['id'])
     log.info('%s %s por %s', acao, sid, _ip())
-    return _enfileirar(acao, f"{acao.capitalize()} {s['nome']}", [f'servico:{sid}'], acoes.acao_servico(s, acao))
+    # Fila própria: não espera um deploy de 45 min de outro sistema. Com o deploy do próprio repositório
+    # não convive ("tambem"): o Atualizar acharia o serviço parado de propósito no meio do reinício.
+    return _enfileirar(acao, f"{acao.capitalize()} {s['nome']}", [f'servico:{sid}'], acoes.acao_servico(s, acao),
+                       fila='rapidas', tambem=[f"repo:{s['repo']}"])
 
 
 @app.get('/api/servicos/<sid>/logs')
@@ -480,7 +594,7 @@ def api_logs(sid):
 @app.get('/api/servicos/<sid>/logs/<path:nome>')
 def api_log(sid, nome):
     s = _servico_ou_404(sid)
-    linhas = min(max(request.args.get('linhas', 400, type=int), 10), 5000)
+    linhas = min(max(request.args.get('linhas', 400, type=int), 10), 8000)
     try:
         return jsonify(texto=monitor_mod.ler_log(s, nome, linhas))
     except KeyError:
@@ -615,13 +729,28 @@ def _homologavel(repo):
     return repo
 
 
+def _sha_para_testar(repo):
+    """"Testar de novo" de um teste pronto: o mesmo commit (não um que chegou depois no GitHub). De um teste que
+    falhou: o último do GitHub, que pode ser a correção (repetir o commit que falhou não adianta)."""
+    h = homologacao.carregar().get(repo)
+    if h and h.get('sha') and h.get('situacao') != 'falhou':
+        return h['sha']
+    return (mon.instantaneo()['versoes'].get(repo) or {}).get('remoto_sha')
+
+
+def _exigir_homologavel(repo):
+    if not homologacao.elegiveis(repo):
+        fora = '; '.join(f"{s['nome']}: {m}" for s, m in homologacao.bloqueados(repo))
+        abort(400, description='Nada deste repositório pode ser testado em paralelo'
+                               + (f' ({fora}).' if fora else ' (nenhum sistema instalado).'))
+
+
 @app.post('/api/repos/<repo>/homologar')
 def api_homologar(repo):
     repo = _homologavel(repo)
     token = _token()
-    # "Testar de novo" (já há homologação): o mesmo commit testado, não um que chegou depois no GitHub.
-    h = homologacao.carregar().get(repo)
-    sha = h['sha'] if h and h.get('sha') else (mon.instantaneo()['versoes'].get(repo) or {}).get('remoto_sha')
+    _exigir_homologavel(repo)
+    sha = _sha_para_testar(repo)
     _conferir_ci(repo, sha, token)
     log.info('homologar %s por %s', repo, g.usuario['login'])
     return _enfileirar('homologar', f'Testar versão nova de {repo} (porta de teste)', [f'repo:{repo}'],
@@ -648,20 +777,77 @@ def api_descartar_teste(repo):
     return _enfileirar('descartar', f'Descartar teste de {repo}', [f'repo:{repo}'], homologacao.descartar(repo))
 
 
-@app.post('/api/repos/<repo>/voltar')
-def api_voltar(repo):
-    repo = _repo_ou_404(repo)
-    origem = fila.obter(str(_json().get('tarefa', '')))
-    if (not origem or origem['tipo'] not in ('atualizar', 'voltar') or f'repo:{repo}' not in origem['alvos']
-            or not origem['meta'].get('antes')):
+# Tarefas que trocam o código de produção e podem ser desfeitas com "Voltar versão" (publicar = atualizar
+# para o commit testado).
+DESFAZIVEIS = ('atualizar', 'publicar')
+
+
+def _origem_do_voltar(repo, tid):
+    origem = fila.obter(str(tid or ''))
+    if (not origem or origem['tipo'] not in DESFAZIVEIS + ('voltar',) or f'repo:{repo}' not in origem['alvos']
+            or origem['status'] in tarefas.ATIVAS or not origem['meta'].get('antes')):
         abort(400, description='Escolha uma atualização deste repositório para desfazer.')
     if origem['meta'].get('voltou_para'):
         abort(400, description='Essa atualização já voltou sozinha para a versão anterior.')
+    return origem
+
+
+@app.post('/api/repos/<repo>/voltar')
+def api_voltar(repo):
+    repo = _repo_ou_404(repo)
+    origem = _origem_do_voltar(repo, _json().get('tarefa'))
     _exigir_confirmacao(_criticos_do_repo(repo), repo)
     sha = origem['meta']['antes']
     log.info('voltar %s para %s por %s', repo, sha, _ip())
     return _enfileirar('voltar', f'Voltar {repo} para {sha[:7]}', [f'repo:{repo}'], acoes.voltar_versao(repo, sha),
                        meta={'origem': origem['id']})
+
+
+REFAZIVEIS = ('atualizar', 'publicar', 'voltar', 'homologar')
+
+
+@app.post('/api/tarefas/<tid>/refazer')
+def api_refazer(tid):
+    """Refaz uma tarefa de deploy que o reinício do painel interrompeu, com o que ela já tinha anotado: o mesmo
+    commit, a versão de antes (para a volta automática) e quem estava parado de propósito."""
+    t = fila.obter(tid) if ID_VALIDO.match(tid) else None
+    if not t or t['tipo'] not in REFAZIVEIS or t['status'] != 'interrompida':
+        abort(400, description='Só dá para refazer uma atualização, publicação, volta ou teste interrompido.')
+    repo = next((a[5:] for a in t['alvos'] if a.startswith('repo:')), None)
+    repo = _repo_ou_404(repo or '')
+    m = t.get('meta') or {}
+    meta = {'refaz': t['id'], **({'parados': m['parados']} if 'parados' in m else {})}
+    if t['tipo'] == 'homologar':
+        repo = _homologavel(repo)
+        token = _token()
+        _exigir_homologavel(repo)
+        sha = m.get('sha') or _sha_para_testar(repo)
+        _conferir_ci(repo, sha, token)
+        log.info('refazer homologar %s por %s', repo, g.usuario['login'])
+        return _enfileirar('homologar', f'Testar versão nova de {repo} (porta de teste)', [f'repo:{repo}'],
+                           homologacao.homologar(repo, token, sha, por=g.usuario['login']), meta=meta)
+    _exigir_confirmacao(_criticos_do_repo(repo), repo)
+    if t['tipo'] == 'voltar':
+        origem = _origem_do_voltar(repo, m.get('origem'))
+        sha = origem['meta']['antes']
+        log.info('refazer voltar %s para %s por %s', repo, sha, g.usuario['login'])
+        return _enfileirar('voltar', f'Voltar {repo} para {sha[:7]}', [f'repo:{repo}'], acoes.voltar_versao(repo, sha),
+                           meta={**meta, 'origem': origem['id']})
+    token = _token()
+    if t['tipo'] == 'publicar':
+        h = homologacao.carregar().get(repo)
+        if not h or h.get('situacao') != 'pronto' or (m.get('homologado') and m['homologado'] != h['sha']):
+            abort(400, description='A versão testada mudou ou não está mais pronta: confira a gaveta do sistema.')
+        log.info('refazer publicar %s (%s) por %s', repo, h['sha'][:7], g.usuario['login'])
+        return _enfileirar('publicar', f"Publicar {repo} {h['sha'][:7]} em produção", [f'repo:{repo}'],
+                           homologacao.publicar(repo, token, refazer_antes=m.get('antes')), meta=meta)
+    sha = m.get('depois') or ((mon.instantaneo()['versoes'].get(repo) or {}).get('remoto_sha')
+                              if repo != config.INFRA_REPO else None)
+    _conferir_ci(repo, sha, token)
+    log.info('refazer atualizar %s por %s', repo, g.usuario['login'])
+    return _enfileirar('atualizar', f'Atualizar {repo} do GitHub', [f'repo:{repo}'],
+                       acoes.atualizar_repo(repo, token, sha, refazer_antes=m.get('antes')),
+                       meta={**meta, 'ignorou_ci': bool(_json().get('ignorar_ci'))})
 
 
 # --- tarefas ---
@@ -677,19 +863,24 @@ def _alvos_do_filtro(texto):
     return alvos
 
 
+def _ve_tarefa(t):
+    """Tarefas da aba Comandos guardam o perfil mínimo para ver título e saída (o terminal: só admin)."""
+    return contas.pode(g.usuario['perfil'], (t.get('meta') or {}).get('perfil') or 'leitura')
+
+
 @app.get('/api/tarefas')
 def api_tarefas():
     alvo = request.args.get('alvo')
     if alvo is None:
-        return jsonify(tarefas=fila.listar())
+        return jsonify(tarefas=fila.listar(filtro=_ve_tarefa))
     alvos = _alvos_do_filtro(alvo)
-    return jsonify(tarefas=fila.listar(filtro=lambda t: bool(alvos & set(t['alvos']))))
+    return jsonify(tarefas=fila.listar(filtro=lambda t: bool(alvos & set(t['alvos'])) and _ve_tarefa(t)))
 
 
 @app.get('/api/tarefas/<tid>/log')
 def api_tarefa_log(tid):
     t = fila.obter(tid) if ID_VALIDO.match(tid) else None
-    if not t:
+    if not t or not _ve_tarefa(t):
         abort(404, description='Tarefa não encontrada.')
     desde = max(request.args.get('desde', 0, type=int), 0)
     arq = fila.arquivo_log(tid)
@@ -776,11 +967,21 @@ def _forcar():
 
 @app.get('/api/sql/catalogo')
 def api_sql_catalogo():
-    if _forcar():
+    return _catalogo_sql(False)
+
+
+@app.post('/api/sql/catalogo/atualizar')
+def api_sql_catalogo_atualizar():
+    """O "Atualizar" da aba SQL: faz pull/push no GitHub, por isso é POST (CSRF e auditoria), e não GET."""
+    return _catalogo_sql(True)
+
+
+def _catalogo_sql(forcar):
+    if forcar:
         sql_escrita.sincronizar(bloquear=True)
     else:
         sql_escrita.sincronizar()
-    dados = catalogo_sql.catalogo(_forcar())
+    dados = catalogo_sql.catalogo(forcar)
     git = sql_escrita.estado_git()
     if git['pendentes'] and not git['gravando']:
         dados['atencao'].insert(0, {'nivel': 'alerta', 'titulo': f"{git['pendentes']} alteração(ões) não enviada(s) ao GitHub",
@@ -1009,8 +1210,8 @@ def api_operacao():
     email['para'] = [f"{e.split('@')[0][:2]}…@{e.split('@')[-1]}" if '@' in e else '…' for e in email['para']]
     return jsonify(
         email=email, alertas=alertas.publico(), config_alertas=alertas_mod.cfg(),
-        backup={'config': {k: cb[k] for k in ('ativo', 'destino', 'horario', 'manter', 'manter_local')},
-                'credencial': bool(os.environ.get('BACKUP_USUARIO')), 'historico': backup.historico()[:30],
+        backup={'config': {k: cb[k] for k in ('ativo', 'destino', 'horario', 'manter', 'manter_semanais', 'manter_local')},
+                'drive': drive.link() if drive.ligado() else None, 'credencial': bool(os.environ.get('BACKUP_USUARIO')), 'historico': backup.historico()[:30],
                 'tarefa': fila.ativa_para('backup'), 'ultimo_dia': estado_agenda.get('backup_dia')},
         relatorio={'config': cr, 'enviado': estado_agenda.get('relatorio_enviado')},
         conferencia={'ultima': _ultima_tarefa('conferir'), 'tarefa': fila.ativa_para('servidor')},
@@ -1068,9 +1269,12 @@ def api_conferir_servidor():
 RE_DIA = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 RE_FILTRO_WPP = re.compile(r'^[A-Za-z0-9_]{1,40}$')
 TEXTO_CHAT_MAX = 1000
+# Resultados da SP_AVISO_V2_PERGUNTA_RESPOSTA além de REGISTRADA (os selos curtos ficam em WPP_RESULTADO no JS).
 RESULTADOS_RESPOSTA = {
-    'JA_RESPONDIDA': 'Essa pergunta já tinha resposta registrada. Nada mudou.',
-    'EXPIRADA': 'Passou do prazo (24 h depois da pergunta). Nada foi registrado.',
+    'JA_RESPONDIDA': 'Essa pergunta já tinha resposta ou a visita já tem um SIM. Nada mudou.',
+    'PRAZO_ENCERRADO': ('Prazo encerrado: passou o prazo da pergunta das 3 h; a resposta não vale e a cobrança segue '
+                        'pelo raio. Nada foi registrado.'),
+    'EXPIRADA': 'Pergunta com mais de 24 h: não aceita mais resposta. Nada foi registrado.',
     'NAO_ENCONTRADA': 'Pergunta não encontrada no banco.',
     'INVALIDA': 'O banco recusou o pedido (resposta ou pergunta inválida).',
 }
@@ -1083,6 +1287,27 @@ def erro_gateway(e):
 
 def _ve_pessoal():
     return contas.pode(g.usuario['perfil'], 'operador')
+
+
+GZIP_MINIMO = 1024
+
+
+def _json_leve(dados):
+    """Resposta das leituras que a tela repete: 304 sem corpo se nada mudou desde o ETag que ela mandou, e gzip.
+    O `no-store` continua (cabecalhos): são dados pessoais, e quem guarda o ETag é a memória da página, não o cache
+    do navegador. `agora` fica fora do ETag, senão ele mudaria a cada segundo."""
+    base = json.dumps({k: v for k, v in dados.items() if k != 'agora'}, sort_keys=True, ensure_ascii=False)
+    etag = hashlib.sha256(base.encode()).hexdigest()[:32]
+    if request.if_none_match.contains(etag):
+        resp = app.response_class(status=304)
+    else:
+        resp = jsonify(dados)
+        if 'gzip' in request.accept_encodings and len(resp.data) >= GZIP_MINIMO:
+            resp.data = gzip.compress(resp.data, 5)
+            resp.headers['Content-Encoding'] = 'gzip'
+    resp.headers['Vary'] = 'Accept-Encoding'
+    resp.set_etag(etag)
+    return resp
 
 
 @app.get('/api/whatsapp/resumo')
@@ -1117,7 +1342,17 @@ def api_whatsapp_eventos():
         filtros['telefone_final'] = re.sub(r'\D', '', a.get('telefone') or '')[-4:] or None
     r = whatsapp_gateway.eventos(**filtros)
     lista = [whatsapp_gateway.filtrar_evento(ev, ve) for ev in r.get('eventos') or []]
-    return jsonify(eventos=lista, valores=r.get('valores') or {}, limite=r.get('limite'), ve_pessoal=ve)
+    return _json_leve({'eventos': lista, 'valores': r.get('valores') or {}, 'limite': r.get('limite'), 've_pessoal': ve})
+
+
+@app.get('/api/whatsapp/falhas')
+def api_whatsapp_falhas():
+    """Mensagens que não chegaram, uma linha por mensagem (whatsapp_gateway.falhas)."""
+    horas = min(max(request.args.get('horas', 24, type=int), 1), 168)
+    ve = _ve_pessoal()
+    lista, completo = whatsapp_gateway.falhas(horas)
+    return _json_leve({'falhas': [whatsapp_gateway.filtrar_evento(ev, ve) for ev in lista], 'horas': horas,
+                       'completo': completo, 've_pessoal': ve})
 
 
 @app.get('/api/whatsapp/perguntas')
@@ -1125,8 +1360,8 @@ def api_whatsapp_perguntas():
     horas = min(max(request.args.get('horas', 24, type=int), 1), 720)
     ve = _ve_pessoal()
     r = whatsapp_gateway.perguntas(horas)
-    return jsonify(perguntas=[whatsapp_gateway.filtrar_pergunta(p, ve) for p in r.get('perguntas') or []],
-                   horas=horas, ve_pessoal=ve, pode_responder=ve)
+    return _json_leve({'perguntas': [whatsapp_gateway.filtrar_pergunta(p, ve) for p in r.get('perguntas') or []],
+                       'horas': horas, 've_pessoal': ve, 'pode_responder': ve})
 
 
 @app.post('/api/whatsapp/perguntas/<int:pid>/resposta')
@@ -1151,12 +1386,13 @@ def api_whatsapp_templates():
 # Conversas (chat com quem escreveu para o número): só operador e admin (GET_OPERADOR / POST_OPERADOR).
 @app.get('/api/whatsapp/conversas')
 def api_whatsapp_conversas():
-    return jsonify(whatsapp_gateway.conversas())
+    return _json_leve(whatsapp_gateway.conversas())
 
 
 @app.get('/api/whatsapp/conversas/<int:cid>')
 def api_whatsapp_conversa(cid):
-    return jsonify(whatsapp_gateway.conversa(cid))
+    limite = min(max(request.args.get('limite', 300, type=int), 1), 500)  # eventos, contando os status (máximo do serviço)
+    return _json_leve({**whatsapp_gateway.conversa(cid, limite), 'limite': limite})
 
 
 @app.post('/api/whatsapp/conversas/<int:cid>/mensagens')
@@ -1178,15 +1414,276 @@ def api_whatsapp_midia(eid):
                      download_name=nome, max_age=0)
 
 
+# --- aba Comandos (comandos.py) ---
+@app.errorhandler(comandos.Erro)
+def erro_comando(e):
+    return jsonify(erro=str(e)), 422
+
+
+def _terminal_bloqueado():
+    """Motivo de o terminal não abrir para este pedido, ou None."""
+    if not comandos.secao()['terminal']:
+        return 'Terminal desligado no servicos.json ("comandos": {"terminal": false}).'
+    if not contas.pode(g.usuario['perfil'], 'admin'):
+        return 'Só administrador usa o terminal.'
+    return comandos.origem_local(request.remote_addr, request.headers)
+
+
+@app.get('/api/comandos')
+def api_comandos():
+    eu = g.usuario['perfil']
+    return jsonify(comandos=[c for c in comandos.publico() if contas.pode(eu, c['perfil'])],
+                   terminal={'bloqueado': _terminal_bloqueado(), 'max': comandos.TERMINAL_MAX,
+                             'timeouts': comandos.TERMINAL_TIMEOUTS, 'raiz': str(config.raiz())})
+
+
+@app.post('/api/comandos/terminal')
+def api_terminal():
+    d = _json()
+    motivo = _terminal_bloqueado()
+    if motivo:
+        abort(403, description=motivo)
+    texto, minutos = comandos.validar_terminal(d.get('comando'), d.get('timeout'))
+    g.auditoria_extra = f'terminal={texto[:500]!r}'
+    _conferir_senha_terminal(str(d.get('senha') or ''))
+    log.info('terminal por %s (%s)', g.usuario['login'], _ip())
+    return _enfileirar('terminal', comandos.titulo_terminal(texto), ['terminal'], comandos.terminal(texto, minutos),
+                       meta={'perfil': 'admin'}, fila='terminal')
+
+
+def _conferir_senha_terminal(senha):
+    """A senha do próprio usuário a cada execução; 5 erradas seguidas bloqueiam o terminal dele por 15 min."""
+    chave, login = f"terminal:{g.usuario['login']}", g.usuario['login']
+    with _falhas_lock:
+        falhas, ate = _falhas.get(chave, (0, None))
+        if ate is not None and datetime.now() < ate:
+            abort(429, description=f'Muitas senhas erradas. Tente de novo às {ate:%H:%M}.')
+        falhas += 1
+        _falhas[chave] = (0, datetime.now() + BLOQUEIO) if falhas >= MAX_FALHAS else (falhas, None)
+    if contas.senha_confere(login, senha):
+        with _falhas_lock:
+            _falhas.pop(chave, None)
+        return
+    log.warning('terminal: senha errada de %s (%s)', login, _ip())
+    time.sleep(1)
+    abort(403, description='Senha incorreta.')
+
+
+@app.post('/api/comandos/<cid>')
+def api_comando(cid):
+    c = comandos.obter(cid)
+    if not c or not contas.pode(g.usuario['perfil'], c['perfil']):
+        abort(404, description='Comando não encontrado.')
+    limpos = comandos.validar(c, _json().get('parametros'))
+    g.auditoria_extra = comandos.resumo_auditoria(c, limpos)
+    if 'gerar' in c:  # resposta na hora: o valor não vai para disco nem para a auditoria
+        return jsonify(resultado=c['gerar'](limpos))
+    return _enfileirar('comando', comandos.titulo(c, limpos), [f'comando:{cid}'], c['tarefa'](limpos),
+                       meta={'perfil': c['perfil']}, fila='comandos')
+
+
+# --- aba Rede (rede.py): faixas de IP, IPs cadastrados e varredura feita pelo servidor ---
+# Faixas: admin. IPs e varredura: operador. Ver: leitura.
+@app.errorhandler(rede.Erro)
+def erro_rede(e):
+    return jsonify(erro=str(e)), 400
+
+
+@app.get('/api/rede')
+def api_rede():
+    return jsonify(rede.situacao())
+
+
+@app.get('/api/rede/aparelhos')
+def api_rede_aparelhos():
+    """Lista única da aba Rede. Quem está usando a máquina: só operador e admin, como em /api/sessoes."""
+    pessoas = ()
+    if contas.pode(g.usuario['perfil'], 'operador'):
+        nomes = {s['id']: s.get('nome') or s['id'] for s in config.servicos()}
+        pessoas = rede_aparelhos.pessoas_ativas(sessoes.instantaneo(), nomes)
+    return jsonify(rede_aparelhos.situacao(pessoas))
+
+
+@app.post('/api/rede/faixas')
+def api_rede_faixa():
+    d = _json()
+    if d.get('acao') == 'salvar':
+        rede.salvar_faixa(d, g.usuario['login'])
+    elif d.get('acao') == 'remover':
+        rede.remover_faixa(d.get('id'))
+    else:
+        abort(400, description='Ação inválida.')
+    return jsonify(rede.situacao())
+
+
+@app.post('/api/rede/ips')
+def api_rede_ip():
+    d = _json()
+    if d.get('acao') == 'salvar':
+        rede.salvar_ip(d, g.usuario['login'])
+    elif d.get('acao') == 'remover':
+        rede.remover_ip(d.get('ip'))
+    else:
+        abort(400, description='Ação inválida.')
+    return jsonify(rede.situacao())
+
+
+@app.post('/api/rede/varrer')
+def api_rede_varrer():
+    if not rede.varrer_em_segundo_plano(g.usuario['login']):
+        return jsonify(erro='Já há uma varredura em andamento.'), 409
+    return jsonify(ok=True), 202
+
+
+# --- Impressoras (rede_impressoras.py): toner, situação, consumo e PCs afetados ---
+@app.get('/api/rede/impressoras')
+def api_rede_impressoras():
+    return jsonify(rede_impressoras.situacao())
+
+
+@app.post('/api/rede/impressoras/ler')
+def api_rede_impressoras_ler():
+    if not rede_impressoras.ler_em_segundo_plano():
+        return jsonify(erro='Já há uma leitura em andamento.'), 409
+    return jsonify(ok=True), 202
+
+
+@app.get('/api/servico/impressoras')
+def api_servico_impressoras():
+    return jsonify(rede_impressoras.para_servico())
+
+
+# --- Migração de IPs (rede_migracao.py): modo em campo no celular e card na aba Rede ---
+# Ver: leitura. Checar, começar, verificar, conferir no local, checklists e "antes de ir a campo": operador.
+# Criar, editar e remover itens (o plano): admin.
+@app.errorhandler(rede_migracao.Conflito)
+def erro_migracao_conflito(e):
+    return jsonify(erro=str(e), conflito=True), 409
+
+
+@app.errorhandler(rede_migracao.PrecisaConfirmar)
+def erro_migracao_confirmar(e):
+    return jsonify(erro=str(e), confirmar=e.dados), 409
+
+
+def _mig_situacao():
+    """Situação da migração com "quem imprime aqui" (vínculos do inventário)."""
+    return rede_inventario.anotar_migracoes(rede_migracao.situacao())
+
+
+@app.get('/api/rede/migracoes')
+def api_rede_migracoes():
+    return jsonify(_mig_situacao())
+
+
+@app.post('/api/rede/migracoes')
+def api_rede_migracoes_salvar():
+    d = _json()
+    if d.get('acao') == 'salvar':
+        rede_migracao.salvar(d, g.usuario['login'])
+    elif d.get('acao') == 'remover':
+        rede_migracao.remover(d, g.usuario['login'])
+    else:
+        abort(400, description='Ação inválida.')
+    return jsonify(_mig_situacao())
+
+
+@app.post('/api/rede/migracoes/<int:mid>')
+def api_rede_migracao_acao(mid):
+    texto = rede_migracao.acao(mid, _json(), g.usuario['login'])
+    if texto:
+        g.auditoria_extra = f'resultado={texto[:200]}'
+    return jsonify(mensagem=texto, **_mig_situacao())
+
+
+@app.post('/api/rede/migracoes/preparo')
+def api_rede_migracao_preparo():
+    rede_migracao.marcar_preparo(_json(), g.usuario['login'])
+    return jsonify(_mig_situacao())
+
+
+@app.get('/api/rede/migracoes/<int:mid>/powershell')
+def api_rede_migracao_powershell(mid):
+    return jsonify(texto=rede_migracao.powershell(mid))
+
+
+# --- Inventário de PCs por sala (rede_inventario.py): "Cadastrar PCs" no modo em campo e card na aba Rede ---
+# Ver: leitura. Cadastrar/editar aparelho e as impressoras que ele usa: operador. Remover aparelho e salas: admin.
+@app.errorhandler(rede_inventario.IpTomado)
+def erro_inventario_ip_tomado(e):
+    return jsonify(erro=str(e), conflito=True, ip_sugerido=e.sugestao), 409
+
+
+@app.get('/api/rede/inventario')
+def api_rede_inventario():
+    return jsonify(rede_inventario.situacao())
+
+
+@app.post('/api/rede/inventario/dispositivos')
+def api_rede_inventario_dispositivo():
+    d = _json()
+    did, texto = rede_inventario.salvar_dispositivo(d, g.usuario['login'])
+    g.auditoria_extra = f'id={did} resultado={texto[:200]}'
+    return jsonify(mensagem=texto, id=did, **rede_inventario.situacao())
+
+
+@app.post('/api/rede/inventario/dispositivos/remover')
+def api_rede_inventario_remover():
+    texto = rede_inventario.remover_dispositivo(_json(), g.usuario['login'])
+    g.auditoria_extra = f'resultado={texto[:200]}'
+    return jsonify(mensagem=texto, **rede_inventario.situacao())
+
+
+@app.post('/api/rede/inventario/salas')
+def api_rede_inventario_salas():
+    d = _json()
+    if d.get('acao') == 'salvar':
+        rede_inventario.salvar_sala(d, g.usuario['login'])
+    elif d.get('acao') == 'remover':
+        rede_inventario.remover_sala(d, g.usuario['login'])
+    else:
+        abort(400, description='Ação inválida.')
+    return jsonify(rede_inventario.situacao())
+
+
 # --- painel ---
+CONFIRMA_FORCAR = 'forçar'
+
+
 @app.post('/api/painel/reiniciar')
 def api_reiniciar_painel():
     if not acoes.rodando_como_servico() or not acoes.servico_painel():
         abort(400, description='O painel não está rodando como serviço (empresa-painel).')
-    ocupadas = [t for t in fila.listar() if t['status'] in ('fila', 'rodando')]
-    if ocupadas:
-        abort(400, description=f"Espere terminar: {ocupadas[0]['titulo']}.")
-    log.info('reiniciar painel por %s', _ip())
+    d = _json()
+    ativas = fila.listar(limite=tarefas.MAX_HISTORICO, filtro=lambda t: t['status'] in tarefas.ATIVAS)
+    if ativas:
+        agora = datetime.now()
+        rodando = [t for t in ativas if t['status'] == 'rodando']
+        no_prazo = [t for t in rodando if not tarefas.vencida(t, agora)]
+        travadas = [t for t in ativas if tarefas.vencida(t, agora)]
+        # Forçar: uma tarefa passou do tempo máximo (timeout + folga) e nenhuma outra ainda roda no prazo.
+        pode_forcar = bool(travadas) and not no_prazo
+        if not d.get('forcar'):
+            primeira = (no_prazo or rodando or ativas)[0]
+            msg = f"Espere terminar: {primeira['titulo']}."
+            if pode_forcar:
+                msg = f"{travadas[0]['titulo']} passou do tempo máximo e parece travada. Um administrador pode forçar."
+            return jsonify(erro=msg, pode_forcar=pode_forcar,
+                           tarefas=[{'titulo': t['titulo'], 'status': t['status'], 'inicio': t['inicio'],
+                                     'criada': t['criada'], 'travada': tarefas.vencida(t, agora)} for t in ativas]), 409
+        if not contas.pode(g.usuario['perfil'], 'admin'):
+            abort(403, description='Só um administrador pode forçar o reinício do painel.')
+        if not pode_forcar:
+            limite = tarefas.prazo(no_prazo[0]) if no_prazo else None
+            quando = f" (tempo máximo até {limite.strftime('%d/%m %H:%M')})" if limite else ''
+            alvo = no_prazo[0]['titulo'] if no_prazo else ativas[0]['titulo']
+            abort(409, description=f'Ainda não dá para forçar: {alvo} está no prazo{quando}.')
+        if (d.get('confirmacao') or '').strip() != CONFIRMA_FORCAR:
+            abort(400, description=f'Digite "{CONFIRMA_FORCAR}" para confirmar.')
+        log.warning('reiniciar painel FORÇADO por %s (%s) com tarefa(s) ativa(s): %s', g.usuario['login'], _ip(),
+                    '; '.join(f"{t['id']} {t['titulo']} [{t['status']}]" for t in ativas))
+    else:
+        log.info('reiniciar painel por %s', _ip())
     acoes.reiniciar_painel()
     return jsonify(ok=True), 202
 
@@ -1248,10 +1745,13 @@ def main():
     if not app.config['SECRET_KEY'] or not contas.existe_algum():
         sys.exit(f'Falta SECRET_KEY em {ENV_PATH} ou nenhum usuário cadastrado. Rode: python app.py definir-senha '
                  '(ou criar-usuario)')
+    comandos.limpar_temporarios()
     mon.iniciar()
     sessoes.iniciar()
     fila.iniciar()
     agenda.iniciar()
+    rede.iniciar()
+    rede_impressoras.iniciar()
     from waitress import serve
     porta = int(os.environ.get('PORT', PORTA_PADRAO))
     log.info('Painel em http://0.0.0.0:%d', porta)

@@ -1,0 +1,70 @@
+/* Aba Comandos (painel-comandos.js) */
+.cmd-layout { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 16px; align-items: start; }
+.cmd-coluna { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+#cmd-catalogo { display: flex; flex-direction: column; gap: 16px; }
+.cmd-grupo .cartao-topo { flex-wrap: wrap; }
+.cmd-grupo .cartao-topo .suave { font-size: 12.5px; }
+
+.cmd-item { display: flex; align-items: flex-end; gap: 10px 16px; padding: 12px 16px; border-top: 1px solid var(--borda); margin: 0; }
+.cmd-item:first-of-type { border-top: 0; }
+.cmd-item-texto { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 2px; align-self: center; }
+.cmd-item-texto strong { font-weight: 600; }
+.cmd-item-texto .suave { font-size: 12.5px; }
+.cmd-item-acao { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.cmd-campo { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--suave); }
+.cmd-campo input, .cmd-campo select, .cmd-campo-inline select {
+  font: inherit; font-size: 13.5px; color: var(--texto); padding: 5px 8px;
+  border: 1px solid var(--borda-forte); border-radius: 7px; background: var(--superficie);
+}
+.cmd-campo input[type=number] { width: 92px; }
+.cmd-campo input[type=text], .cmd-campo input[type=password] { width: 180px; }
+.cmd-campo select { max-width: 220px; }
+
+/* terminal */
+#cmd-terminal { border-color: color-mix(in srgb, var(--erro) 30%, var(--borda)); }
+.cmd-terminal-corpo { padding: 12px 16px 14px; margin: 0; }
+.cmd-terminal-corpo .caixa { margin-top: 0; }
+#cmd-terminal-texto {
+  display: block; width: 100%; resize: vertical; min-height: 84px; max-height: 50vh;
+  font: 12.5px/1.5 Consolas, "Cascadia Mono", monospace; padding: 10px 12px; border-radius: 8px;
+  border: 1px solid var(--borda-forte); background: var(--saida-fundo); color: var(--saida-texto); caret-color: var(--saida-texto);
+}
+#cmd-terminal-texto:disabled { opacity: .55; }
+.cmd-terminal-barra { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; margin-top: 10px; }
+.cmd-campo-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--suave); }
+.cmd-dica { flex: 1 1 220px; font-size: 12px; }
+
+/* saída */
+.cmd-saida-cartao { position: sticky; top: calc(var(--topo-h) + 12px); }
+.cmd-saida-cartao .saida { margin: 12px 16px 0; max-height: calc(100vh - 400px); min-height: 200px; }
+.cmd-saida-cartao .saida[hidden] { display: none; }
+.cmd-resultado { padding: 12px 16px 0; }
+.cmd-resultado .caixa { margin: 0; }
+.cmd-resultado p { margin: 8px 0 0; font-size: 12.5px; }
+/* valor gerado, logo abaixo do comando que o gerou */
+.cmd-gerado { padding: 0 16px 14px; }
+.cmd-gerado p { margin: 8px 0 0; font-size: 12.5px; }
+.cmd-valor { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; background: var(--superficie-3); }
+.cmd-valor code { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; user-select: all; }
+.cmd-recentes { padding: 12px 16px 14px; }
+.cmd-recentes h3 { font-size: 12.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--suave); margin-bottom: 4px; }
+.cmd-recentes ul { max-height: 150px; overflow-y: auto; }
+.cmd-recente { cursor: pointer; border-radius: 6px; padding-inline: 6px !important; }
+.cmd-recente:hover { background: var(--superficie-2); }
+.cmd-recente.selecionada { background: var(--primaria-fundo); }
+.cmd-recente .hist-texto strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.cmd-previa { min-height: 0; max-height: 200px; margin: 10px 0 14px; }
+#cmd-senha-modal label { display: block; font-weight: 500; font-size: 13px; }
+
+@container conteudo (max-width: 1100px) {
+  .cmd-layout { grid-template-columns: minmax(0, 1fr); }
+  .cmd-saida-cartao { position: static; }
+  .cmd-saida-cartao .saida { max-height: 60vh; }
+}
+@media (max-width: 600px) {
+  .cmd-item { flex-direction: column; align-items: stretch; }
+  .cmd-item-acao { justify-content: flex-start; }
+  .cmd-campo { flex: 1 1 140px; }
+  .cmd-campo input[type=text], .cmd-campo input[type=password], .cmd-campo select { width: 100%; max-width: none; }
+}

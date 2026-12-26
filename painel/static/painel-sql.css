@@ -1,0 +1,11 @@
+/* Aba SQL (painel-sql.js). O grosso das regras da aba ainda está em painel.css (.sql-*); aqui ficam os ajustes
+   do acabamento, carregados depois dele. */
+
+/* Busca: o "width: min(280px, 100%)" geral não resolve dentro do .sql-filtros-dir (que encolhe com o conteúdo) e
+   o campo ficava com ~180 px, cortando o placeholder ("Buscar programa ou ob"). Largura própria, que só encolhe
+   até caber o texto. */
+.sql-filtros-dir #sql-busca { flex: 0 1 17rem; width: 17rem; min-width: 14.5rem; }
+
+@media (max-width: 600px) {
+  .sql-filtros-dir #sql-busca { flex: 1 1 100%; width: 100%; min-width: 0; }
+}

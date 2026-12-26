@@ -9,6 +9,11 @@ let sqlErro = null;      // erro ao carregar (repositório ausente etc.)
 let sqlCarregando = false;
 let sqlPedido = 0;       // número do último pedido do catálogo (respostas antigas são descartadas)
 let sqlCarregadoEm = 0;
+let sqlFalhouEm = 0;     // última leitura que falhou: a automática espera o mesmo intervalo para tentar de novo
+let sqlForcando = false; // "Atualizar"/"Tentar de novo" em andamento (clique repetido não dispara outro pedido)
+let sqlEnviandoGit = false;
+let sqlDescobrirPedido = 0;
+let visorPedido = 0;     // conteúdo do visor: só a resposta do último "Ver código"/"Comparar" aberto vale
 let sqlFiltro = lembrar('sql-filtro', 'todos');
 let sqlTipo = '';
 let sqlBusca = '';
@@ -69,7 +74,9 @@ async function enviarFormData(caminho, fd) {
 }
 
 function avisoGravacao(r, texto) {
-  if (r && r.enviado === false) aviso(`${texto} Salvo no servidor, mas não foi para o GitHub: ${r.erro_envio || 'veja o aviso na aba'}.`, true);
+  // O erro do git já vem com ponto final às vezes: tira antes de fechar a frase (senão fica "..").
+  const motivo = String((r && r.erro_envio) || 'veja o aviso na aba').trim().replace(/[.\s]+$/, '');
+  if (r && r.enviado === false) aviso(`${texto} Salvo no servidor, mas não foi para o GitHub: ${motivo}.`, true);
   else aviso(texto);
 }
 
@@ -82,7 +89,8 @@ async function copiarTexto(texto) {
   area.value = texto;
   area.setAttribute('readonly', '');
   area.className = 'fora-da-tela';
-  document.body.append(area);
+  // Com um <dialog> modal aberto o resto da página fica inerte: o campo vai dentro do diálogo.
+  (document.querySelector('dialog[open]') || document.body).append(area);
   area.select();
   const ok = document.execCommand('copy');
   area.remove();
@@ -101,25 +109,35 @@ function baixarTexto(nome, texto) {
 }
 
 // ---------- carregamento ----------
-async function carregarSql(forcar = false) {
+// clicado = "Atualizar"/"Tentar de novo": um clique repetido enquanto o pedido anterior não volta é ignorado.
+async function carregarSql(forcar = false, clicado = false) {
+  if (!document.body.classList.contains('perfil-admin')) return; // aba SQL: só administrador (o servidor dá 403)
   if (sqlCarregando && !forcar) return;
+  if (clicado && sqlForcando) return;
   // Depois de uma gravação a leitura forçada pode cruzar com uma automática mais antiga: só a
   // resposta do pedido mais novo vale (senão a tela volta ao estado de antes da gravação).
   const meu = ++sqlPedido;
   sqlCarregando = true;
+  if (clicado) sqlForcando = true;
   if (sql) desenharFontesSql(); else desenharSql();
   try {
-    const novo = await api(`/api/sql/catalogo${forcar ? '?forcar=1' : ''}`);
+    // Forçar faz pull/push no GitHub: é POST (com CSRF e auditoria).
+    const novo = forcar ? await api('/api/sql/catalogo/atualizar', { corpo: {} }) : await api('/api/sql/catalogo');
     if (meu !== sqlPedido) return;
     sql = novo;
     sqlErro = null;
     sqlCarregadoEm = Date.now();
   } catch (e) {
     if (meu !== sqlPedido) return;
+    // A leitura automática que falha de novo não repete o aviso (a faixa do topo mostra "sem atualizar");
+    // avisa na primeira falha e quando a pessoa pediu.
+    if (sql && (clicado || !sqlErro)) aviso(`Não consegui atualizar a aba SQL: ${e.message}`, true);
     sqlErro = e.message;
-    if (sql) aviso(`Não consegui atualizar a aba SQL: ${e.message}`, true);
+    sqlFalhouEm = Date.now();
   } finally {
     if (meu === sqlPedido) sqlCarregando = false;
+    // Pedido superado por um mais novo sai sem redesenhar: o botão volta aqui.
+    if (clicado) { sqlForcando = false; marcarBotoesSql(); }
   }
   desenharSql();
   if (sqlAberto) {
@@ -127,7 +145,7 @@ async function carregarSql(forcar = false) {
     if (forcar) carregarHistoricoSql(sqlAberto);
   }
   // O resumo da aba Sistemas tem um item com os alertas daqui (painel.js, problemasGerais).
-  if (typeof estado !== 'undefined' && estado) { desenharResumo(); desenharAtencao(); desenharTitulo(); }
+  if (typeof estado !== 'undefined' && estado) { desenharAtencao(); desenharTitulo(); }
 }
 
 function abrirAbaSql() {
@@ -158,6 +176,22 @@ function passaFiltroSql(p) {
 }
 
 // ---------- desenho da aba ----------
+// Botões fixos do topo (index.html) e os redesenhados: sem catálogo não há onde cadastrar nem com o que
+// cruzar o Descobrir; "Atualizar"/"Tentar de novo" e o envio ao GitHub ficam travados enquanto o pedido anda.
+function marcarBotoesSql() {
+  const semCatalogo = !sql;
+  document.querySelectorAll('#aba-sql [data-sql="novo-programa"], #aba-sql [data-sql="descobrir"]').forEach((b) => {
+    b.disabled = semCatalogo;
+    if (semCatalogo) b.dataset.titulo ??= b.title;
+    b.title = semCatalogo ? 'Disponível quando o catálogo do sql-empresa abrir' : (b.dataset.titulo ?? b.title);
+  });
+  document.querySelectorAll('[data-sql="atualizar"]').forEach((b) => {
+    b.disabled = sqlForcando;
+    b.classList.toggle('carregando', sqlForcando);
+  });
+  document.querySelectorAll('[data-sql="git-enviar"]').forEach((b) => { b.disabled = sqlEnviandoGit; });
+}
+
 function desenharSql() {
   desenharFontesSql();
   desenharContadorSql();
@@ -169,6 +203,8 @@ function desenharSql() {
       ? `<div class="cartao vazio sql-erro-geral"><strong>Não consegui abrir a aba SQL</strong><p>${esc(sqlErro)}</p>
           <button class="btn" data-sql="atualizar">Tentar de novo</button></div>`
       : '<div class="cartao vazio">Carregando o catálogo…</div>');
+    $('#sql-rodape').textContent = '';
+    marcarBotoesSql();
     return;
   }
   desenharResumoSql();
@@ -176,6 +212,7 @@ function desenharSql() {
   desenharChipsSql();
   desenharListaSql();
   $('#sql-rodape').textContent = `Repositório em ${sql.repo}. Situação do banco guardada por até 1 min; "Atualizar" relê na hora.`;
+  marcarBotoesSql();
 }
 
 function desenharContadorSql() {
@@ -184,13 +221,18 @@ function desenharContadorSql() {
   n.hidden = !itens.length;
   n.textContent = itens.length;
   n.className = `contador ${itens.some((i) => i.nivel === 'erro') ? 'erro' : itens.length ? 'alerta' : ''}`;
-  n.title = itens.length ? `${itens.length} item(ns) precisam de atenção na aba SQL` : '';
+  n.title = itens.length ? `${plural(itens.length, 'item precisa', 'itens precisam')} de atenção na aba SQL` : '';
 }
 
 function desenharFontesSql() {
   const el = $('#sql-fontes');
   if (!sql) {
-    el.innerHTML = `<span class="sql-fonte"><span class="ponto info pulsando"></span>${sqlCarregando ? 'Lendo o banco e o repositório…' : ''}</span>`;
+    // Sem catálogo: o ponto só aparece com o texto (antes ficava um ponto pulsando sozinho no canto).
+    let html = '';
+    if (sqlCarregando) html = '<span class="sql-fonte"><span class="ponto info pulsando"></span><span>Lendo o banco e o repositório…</span></span>';
+    else if (sqlErro) html = '<span class="sql-fonte"><span class="ponto erro"></span><span class="c-erro">Catálogo sem leitura</span></span>';
+    trocarHtml(el, html);
+    marcarBotoesSql();
     return;
   }
   const b = sql.banco;
@@ -202,14 +244,19 @@ function desenharFontesSql() {
   if (!g.clone) repo = '<span class="ponto erro"></span><span>Repositório <code>sql-empresa</code> · <span class="c-erro">não é um clone git</span></span>';
   else if (g.pendentes) {
     repo = `<span class="ponto alerta"></span><span>Repositório <code>${esc(g.branch)}</code> <code>${esc(g.curto)}</code> ·
-      <button class="selo alerta" data-sql="git-enviar" title="${esc(g.erro || '')}">${g.pendentes} alteração(ões) não enviada(s) ao GitHub · Tentar de novo</button></span>`;
+      <button class="selo alerta" data-sql="git-enviar" title="${esc(g.erro || '')}">${plural(g.pendentes, 'alteração não enviada', 'alterações não enviadas')} ao GitHub · ${sqlEnviandoGit ? 'enviando…' : 'Tentar de novo'}</button></span>`;
   } else {
     const sinc = g.erro ? `<span class="c-alerta" title="${esc(g.erro)}">sem contato com o GitHub</span>`
       : g.sincronizado_em ? `igual ao GitHub (${esc(relativo(g.sincronizado_em))})` : 'tudo enviado';
     repo = `<span class="ponto ${g.erro ? 'alerta' : 'ok'}"></span><span>Repositório <code>${esc(g.branch || '?')}</code> <code>${esc(g.curto || '')}</code> · ${sinc}</span>`;
   }
-  trocarHtml(el, `<span class="sql-fonte">${banco}</span><span class="sql-fonte">${repo}</span>
+  // Última leitura falhou: a tela ainda mostra a anterior, e isso fica dito aqui (o aviso sai uma vez só).
+  const parado = sqlErro && !sqlCarregando
+    ? `<span class="sql-fonte"><span class="ponto alerta"></span><span class="c-alerta" title="${esc(sqlErro)}">sem atualizar desde ${esc(hora(new Date(sqlCarregadoEm)))}</span></span>`
+    : '';
+  trocarHtml(el, `<span class="sql-fonte">${banco}</span><span class="sql-fonte">${repo}</span>${parado}
     ${sqlCarregando ? '<span class="sql-fonte suave"><span class="ponto info pulsando"></span>atualizando…</span>' : ''}`);
+  marcarBotoesSql();
 }
 
 function desenharResumoSql() {
@@ -219,17 +266,17 @@ function desenharResumoSql() {
   const existem = objs.filter((o) => o.ao_vivo.estado === 'existe').length;
   const faltam = objs.filter((o) => o.ao_vivo.estado === 'nao_existe').length;
   const porSit = (s) => progs.filter((p) => p.situacao === s).length;
-  const sit = [['producao', 'em produção'], ['teste', 'em teste'], ['desativado', 'desativado(s)']]
-    .filter(([s]) => porSit(s)).map(([s, t]) => `${porSit(s)} ${t}`).join(' · ');
+  const sit = [['producao', 'em produção', 'em produção'], ['teste', 'em teste', 'em teste'], ['desativado', 'desativado', 'desativados']]
+    .filter(([s]) => porSit(s)).map(([s, um, varios]) => plural(porSit(s), um, varios)).join(' · ');
   const probs = sql.atencao;
   const nivel = probs.some((i) => i.nivel === 'erro') ? 'erro' : probs.length ? 'alerta' : 'ok';
-  const card = (n, rotulo, valor, detalhe, alvo) => `<button class="resumo-item ${n}" data-sql="resumo"${atr('alvo', alvo)}>
+  const card = (n, rotulo, valor, detalhe, alvo) => `<button class="resumo-item ${n}" data-sql="resumo"${atr('alvo', alvo)} aria-label="${nomeCartao(rotulo, valor, detalhe)}">
       <span class="resumo-rotulo">${rotulo}</span><span class="resumo-valor">${valor}</span><span class="resumo-detalhe">${detalhe}</span></button>`;
   const jobsIncompletos = jobs.filter((o) => !o.job.completo).length;
   trocarHtml($('#sql-resumo'), [
     card('info', 'Programas', progs.length, esc(sit || 'nenhum cadastrado'), 'todos'),
     card(sql.banco.erro ? 'erro' : faltam ? 'erro' : 'ok', 'Objetos no banco', `${existem}<small> de ${objs.length}</small>`,
-      sql.banco.erro ? 'sem leitura do banco agora' : faltam ? `${faltam} não encontrado(s)` : 'todos encontrados', 'objetos'),
+      sql.banco.erro ? 'sem leitura do banco agora' : faltam ? plural(faltam, 'não encontrado', 'não encontrados') : 'todos encontrados', 'objetos'),
     card(jobsIncompletos ? 'alerta' : 'info', 'Jobs', jobs.length, jobsIncompletos ? `${jobsIncompletos} sem script completo` : 'lidos do script no repositório', 'jobs'),
     card(nivel, 'Precisam de atenção', probs.length, probs.length ? esc(probs[0].titulo) : 'nada pendente', 'atencao'),
   ].join(''));
@@ -251,7 +298,7 @@ function desenharAtencaoSql() {
   if (!itens.length) return;
   const nivel = itens.some((i) => i.nivel === 'erro') ? 'erro' : 'alerta';
   trocarHtml(box, `<div class="cartao-topo"><h2><span class="ponto ${nivel}"></span> Precisa de atenção</h2>
-      <span class="suave">${itens.length} item(ns)</span></div>
+      <span class="suave">${plural(itens.length, 'item', 'itens')}</span></div>
     <ul class="atencao-lista">${itens.map((i) => `<li><span class="ponto ${i.nivel}"></span>
       <div class="atencao-texto"><strong>${esc(i.titulo)}</strong><span class="suave">${esc(i.texto)}</span></div>
       <div class="atencao-acoes">${botaoAtencaoSql(i)}</div></li>`).join('')}</ul>`);
@@ -264,7 +311,7 @@ function desenharChipsSql() {
     ['desativado', 'Desativados', progs.filter((p) => p.situacao === 'desativado').length],
     ['atencao', 'Precisam de atenção', progs.filter((p) => itensDoPrograma(p).length).length]];
   trocarHtml($('#sql-chips'), chips.map(([v, r, n]) =>
-    `<button class="chip ${sqlFiltro === v ? 'ativo' : ''}" data-sql="filtro"${atr('valor', v)}>${r} <span class="n">${n}</span></button>`).join(''));
+    `<button class="chip ${sqlFiltro === v ? 'ativo' : ''}" aria-pressed="${sqlFiltro === v}" data-sql="filtro"${atr('valor', v)}>${r} <span class="n">${n}</span></button>`).join(''));
 }
 
 function selosTipos(p) {
@@ -280,7 +327,7 @@ function linhaPrograma(p) {
     ? `<span>Alterado ${esc(relativo(p.ultima_alteracao))}</span><span class="suave">${esc(dataCompleta(p.ultima_alteracao))} no banco</span>`
     : `<span class="suave">${sql.banco.erro ? 'sem leitura do banco' : 'sem data no banco'}</span>`;
   const resumo = itens.length ? `<span class="sql-prog-alerta c-${itens[0].nivel}">${esc(itens[0].titulo)}${itens.length > 1 ? ` (+${itens.length - 1})` : ''}</span>` : '';
-  return `<div class="sql-prog ${p.id === sqlAberto ? 'selecionado' : ''}" data-sql="abrir"${atr('programa', p.id)}>
+  return `<div class="sql-prog ${p.id === sqlAberto ? 'selecionado' : ''}" data-sql="abrir"${atr('programa', p.id)} tabindex="0">
     <span class="ponto ${nivelPrograma(p)}"></span>
     <div class="sql-prog-nome"><strong>${esc(p.nome)}</strong><span class="suave">${esc(p.descricao || p.id)}</span>${resumo}</div>
     <div class="sql-prog-tipos">${selosTipos(p) || '<span class="suave">sem objetos</span>'}</div>
@@ -327,11 +374,17 @@ function abrirProgramaSql(id, objeto = null) {
 
 function fecharGavetaSql() {
   if (!sqlAberto) return;
+  const id = sqlAberto;
+  const ativo = document.activeElement;
+  const voltarFoco = !ativo || ativo === document.body || $('#sql-gaveta').contains(ativo);
   sqlAberto = null;
   fecharVisor();
   $('#sql-gaveta').hidden = true;
   if (!sqlDescobrirAberto) $('#fundo-gaveta').hidden = true;
   if (sql) desenharListaSql();
+  // O foco volta para a linha do programa (redesenhada acima).
+  const linha = voltarFoco && !sqlDescobrirAberto && $(`.sql-prog[data-programa="${CSS.escape(id)}"]`);
+  if (linha) linha.focus();
 }
 
 function estadoObjeto(o) {
@@ -340,7 +393,7 @@ function estadoObjeto(o) {
     case 'existe': {
       const partes = [`Alterada ${relativo(v.alterado)} <span class="suave">(${esc(dataCompleta(v.alterado))})</span>`];
       if (v.tipo === 'trigger') partes.push(`na tabela <code>${esc(v.tabela || '?')}</code> · ${v.desabilitada ? '<span class="c-alerta">desabilitada</span>' : 'habilitada'}`);
-      if (v.tipo === 'tabela') partes.push(`≈ ${numero(v.linhas)} linha(s) · ${numero(v.n_colunas)} coluna(s)`);
+      if (v.tipo === 'tabela') partes.push(`≈ ${plural(v.linhas, 'linha', 'linhas')} · ${plural(v.n_colunas, 'coluna', 'colunas')}`);
       if (v.tipo && v.tipo !== o.tipo) partes.push(`<span class="c-alerta">no banco é ${esc(ROTULO[v.tipo] || v.tipo)}</span>`);
       const nivel = (v.tipo && v.tipo !== o.tipo) || v.desabilitada ? 'alerta' : 'ok';
       return [nivel, partes.join(' · ')];
@@ -452,7 +505,7 @@ function blocoJob(p, o) {
     <div class="sql-obj-linha"><span class="selo info" title="O painel não acessa os jobs no banco (msdb)">vem do repositório</span> ${hab}</div>
     ${j.erro ? `<div class="caixa alerta">${esc(j.erro)}</div>` : ''}
     ${!j.completo ? `<div class="caixa alerta"><strong>Job sem script completo no repositório.</strong> Falta: ${esc(j.faltando.join(', '))}. Gere no SSMS ("Script Job as &gt; CREATE To") e coloque no repositório.</div>` : ''}
-    ${o.script_mudou ? `<div class="caixa alerta"><strong>Script do job mudou — falta pedir a execução ao datacenter?</strong>
+    ${o.script_mudou ? `<div class="caixa alerta"><strong>Script do job mudou — falta pedir a execução ao DBA?</strong>
       Desde ${o.script_mudou.referencia === 'aplicada' ? 'a última alteração aplicada' : 'que entrou no repositório'} (${esc(quando(o.script_mudou.desde))}, commit <code>${esc(o.script_mudou.commit)}</code>):
       <ul class="sql-mudancas">${o.script_mudou.mudancas.map((m) => `<li>${esc(m)}</li>`).join('')}</ul></div>` : ''}
     ${agendas ? `<p class="sql-det-titulo">Agenda</p><ul class="sql-agendas">${agendas}</ul>` : ''}
@@ -460,7 +513,7 @@ function blocoJob(p, o) {
     ${o.observacao ? `<div class="sql-obj-linha suave">${esc(o.observacao)}</div>` : ''}
     <div class="sql-obj-linha suave">Script: ${textoScript(o)}</div>
     ${detalhesHistorico(p, o)}
-    <p class="sql-nota">Informações do job vêm do script no repositório (o painel não acessa os jobs no banco). Situação, histórico e falhas de execução só no SSMS ou com o datacenter.</p>
+    <p class="sql-nota">Informações do job vêm do script no repositório (o painel não acessa os jobs no banco). Situação, histórico e falhas de execução só no SSMS ou com o DBA.</p>
   </div>`;
 }
 
@@ -545,7 +598,7 @@ function linhaComparacao(p, o) {
     case 'diferente':
       if (c.caso === 'repo_a_frente') {
         return linha('<span class="selo alerta">repositório à frente</span>',
-          `O script mudou ${esc(quando(c.desde))}; o banco está na versão de ${esc(quando(c.alterado))}. Falta pedir a execução ao datacenter?`,
+          `O script mudou ${esc(quando(c.desde))}; o banco está na versão de ${esc(quando(c.alterado))}. Falta pedir a execução ao DBA?`,
           botaoComparar(p, o, 'banco', 'repo', 'Ver diferença', 'primario'), botaoAtualizarRepo(p, o, 'repo_a_frente', 'fantasma'));
       }
       return linha('<span class="selo erro">alterado direto no banco</span>', `Diferente do repositório desde ${esc(quando(c.desde))}.`,
@@ -661,24 +714,25 @@ function urlObjeto(caminho, pid, nome, tipo, extra) {
 }
 
 async function verRef(pid, nome, tipo, ref, baixar = false) {
-  if (!baixar) visorCarregando(nome);
+  const meu = baixar ? null : visorCarregando(nome);
   try {
     const r = await api(urlObjeto('versao', pid, nome, tipo, { ref }));
     if (baixar) { baixarTexto(r.arquivo, r.texto); return; }
+    if (meu !== visorPedido) return;
     abrirVisor({ titulo: `${nome} · ${r.titulo}`, sub: [r.sub, r.aviso].filter(Boolean).join(' · '), texto: r.texto, nome: r.arquivo });
   } catch (e) {
     if (baixar) aviso(e.message, true);
-    else abrirVisor({ titulo: nome, sub: 'erro', texto: e.message });
+    else if (meu === visorPedido) abrirVisor({ titulo: nome, sub: 'erro', texto: e.message });
   }
 }
 
 async function compararSql(pid, nome, tipo, a, b) {
-  visorCarregando(nome);
+  const meu = visorCarregando(nome);
   try {
     const r = await api(urlObjeto('comparar', pid, nome, tipo, { a, b }));
-    abrirDiff(nome, r);
+    if (meu === visorPedido) abrirDiff(nome, r);
   } catch (e) {
-    abrirVisor({ titulo: nome, sub: 'erro', texto: e.message });
+    if (meu === visorPedido) abrirVisor({ titulo: nome, sub: 'erro', texto: e.message });
   }
 }
 
@@ -702,7 +756,7 @@ function abrirDiff(nome, r) {
   $('#sql-visor-diff').focus({ preventScroll: true });
 }
 
-function marcar(texto, faixas) {
+function marcarTrechos(texto, faixas) {
   if (!faixas || !faixas.length) return esc(texto) || ' ';
   let html = '';
   let pos = 0;
@@ -730,7 +784,7 @@ function linhasDiff(blocos, modo) {
       }
       for (let k = 0; k < cabeca; k += 1) out.push(igual(b, k));
       const ocultas = n - cabeca - cauda;
-      out.push(`<button class="d-pulo" data-sql="diff-expandir" data-bloco="${i}">⋯ ${numero(ocultas)} linha(s) iguais · mostrar</button>`);
+      out.push(`<button class="d-pulo" data-sql="diff-expandir" data-bloco="${i}">⋯ ${plural(ocultas, 'linha igual', 'linhas iguais')} · mostrar</button>`);
       for (let k = n - cauda; k < n; k += 1) out.push(igual(b, k));
       return;
     }
@@ -739,14 +793,14 @@ function linhasDiff(blocos, modo) {
       const total = Math.max(b.menos.length, b.mais.length);
       for (let k = 0; k < total; k += 1) {
         const r = realce[k] || [[], []];
-        const esq = k < b.menos.length ? `${nl(b.a + k)}<span class="dt d-menos">${marcar(b.menos[k], r[0])}</span>` : `${nl()}<span class="dt d-vazio"></span>`;
-        const dir = k < b.mais.length ? `${nl(b.b + k)}<span class="dt d-mais">${marcar(b.mais[k], r[1])}</span>` : `${nl()}<span class="dt d-vazio"></span>`;
+        const esq = k < b.menos.length ? `${nl(b.a + k)}<span class="dt d-menos">${marcarTrechos(b.menos[k], r[0])}</span>` : `${nl()}<span class="dt d-vazio"></span>`;
+        const dir = k < b.mais.length ? `${nl(b.b + k)}<span class="dt d-mais">${marcarTrechos(b.mais[k], r[1])}</span>` : `${nl()}<span class="dt d-vazio"></span>`;
         out.push(`<div class="dl2">${esq}${dir}</div>`);
       }
       return;
     }
-    b.menos.forEach((t, k) => out.push(`<div class="dl d-menos">${nl(b.a + k)}${nl()}<span class="ds">−</span><span class="dt">${marcar(t, (realce[k] || [])[0])}</span></div>`));
-    b.mais.forEach((t, k) => out.push(`<div class="dl d-mais">${nl()}${nl(b.b + k)}<span class="ds">+</span><span class="dt">${marcar(t, (realce[k] || [])[1])}</span></div>`));
+    b.menos.forEach((t, k) => out.push(`<div class="dl d-menos">${nl(b.a + k)}${nl()}<span class="ds">−</span><span class="dt">${marcarTrechos(t, (realce[k] || [])[0])}</span></div>`));
+    b.mais.forEach((t, k) => out.push(`<div class="dl d-mais">${nl()}${nl(b.b + k)}<span class="ds">+</span><span class="dt">${marcarTrechos(t, (realce[k] || [])[1])}</span></div>`));
   });
   return out.join('');
 }
@@ -775,7 +829,7 @@ function desenharDiff() {
   const d = r.diff;
   cab.push(d.iguais
     ? '<div class="caixa ok">Sem diferenças <span class="suave">(ignorando fim de linha, espaços no fim da linha e CREATE OR ALTER × CREATE)</span>.</div>'
-    : `<p class="sql-diff-cont"><span class="c-ok">+${numero(d.mais)}</span> <span class="c-erro">−${numero(d.menos)}</span> linha(s) · ${numero(d.linhas_a)} → ${numero(d.linhas_b)} linhas</p>`);
+    : `<p class="sql-diff-cont"><span class="c-ok">+${numero(d.mais)}</span> <span class="c-erro">−${numero(d.menos)}</span> ${d.mais + d.menos === 1 ? 'linha' : 'linhas'} · ${numero(d.linhas_a)} → ${numero(d.linhas_b)} linhas</p>`);
   if (r.aviso) cab.push(`<p class="sql-nota">${esc(r.aviso)}</p>`);
   trocarHtml($('#sql-visor-diff'), `<div class="sql-diff-cab">${cab.join('')}</div>
     <div class="sql-diff ${modo === 'lado' ? 'lado' : 'unificado'}">${linhasDiff(d.blocos, modo)}</div>`);
@@ -800,6 +854,7 @@ function abrirVisor({ titulo, sub = '', texto = null, nome = 'arquivo.txt', imag
   $('#sql-visor-baixar').hidden = ehImagem;
   $('#sql-visor-imagem').hidden = !ehImagem;
   if (ehImagem) {
+    visorPedido += 1; // um "Ver código" ainda em andamento não troca a imagem
     $('#sql-visor-imagem img').src = imagem;
     $('#sql-visor-imagem a').href = imagem;
     $('#sql-visor-imagem img').alt = titulo;
@@ -812,12 +867,17 @@ function abrirVisor({ titulo, sub = '', texto = null, nome = 'arquivo.txt', imag
   $('#sql-visor-texto').focus({ preventScroll: true });
 }
 
+// Abre o visor em "carregando…" e devolve o número do pedido: quem pediu só desenha a resposta se ele ainda
+// for o último (clicar em "Ver código" de A e logo de B não pode acabar mostrando A).
 function visorCarregando(titulo) {
   abrirVisor({ titulo, sub: 'carregando…', texto: '' });
   $('#sql-visor-texto').textContent = 'carregando…';
+  visorPedido += 1;
+  return visorPedido;
 }
 
 function fecharVisor() {
+  visorPedido += 1; // resposta que chegar depois de fechar não reabre o visor
   if ($('#sql-visor').hidden) return false;
   $('#sql-visor').hidden = true;
   $('#sql-gaveta').classList.remove('diff-larga');
@@ -838,7 +898,7 @@ function desenharVisor() {
     return `<div class="l" data-i="${i}"><span class="ln">${i + 1}</span><span class="lt">${corpo || ' '}</span></div>`;
   }).join('');
   $('#sql-visor-texto').innerHTML = html || '<div class="l l-corte">(vazio)</div>';
-  $('#sql-visor-contagem').textContent = t ? `${numero(visor.alvos.length)} linha(s) com "${termo}"` : `${numero(visor.linhas.length)} linhas`;
+  $('#sql-visor-contagem').textContent = t ? `${plural(visor.alvos.length, 'linha', 'linhas')} com "${termo}"` : plural(visor.linhas.length, 'linha', 'linhas');
 }
 
 function pularVisor(passo) {
@@ -853,26 +913,28 @@ function pularVisor(passo) {
 }
 
 async function verCodigoBanco(nome) {
-  visorCarregando(nome);
+  const meu = visorCarregando(nome);
   try {
     const r = await api(`/api/sql/objeto/definicao?nome=${encodeURIComponent(nome)}`);
+    if (meu !== visorPedido) return;
     const sub = r.reconstruida
       ? `Tabela reconstruída de sys.columns/sys.indexes · alterada em ${dataCompleta(r.alterado)}`
       : `Definição atual no banco · alterada em ${dataCompleta(r.alterado)} · lida ${relativo(r.lido_em)}`;
     abrirVisor({ titulo: r.nome, sub, texto: r.definicao, nome: `${r.nome.split('.').pop()}_banco.sql` });
   } catch (e) {
-    abrirVisor({ titulo: nome, sub: 'erro', texto: e.message });
+    if (meu === visorPedido) abrirVisor({ titulo: nome, sub: 'erro', texto: e.message });
   }
 }
 
 async function verScript(pid, nome, tipo) {
-  visorCarregando(nome);
+  const meu = visorCarregando(nome);
   try {
     const r = await api(`/api/sql/programas/${encodeURIComponent(pid)}/script?nome=${encodeURIComponent(nome)}&tipo=${encodeURIComponent(tipo)}`);
+    if (meu !== visorPedido) return;
     abrirVisor({ titulo: nome, sub: `Script no repositório · ${r.repo ? `${r.repo}: ` : ''}${r.caminho}`, texto: r.texto,
       nome: r.caminho.split('/').pop() });
   } catch (e) {
-    abrirVisor({ titulo: nome, sub: 'erro', texto: e.message });
+    if (meu === visorPedido) abrirVisor({ titulo: nome, sub: 'erro', texto: e.message });
   }
 }
 
@@ -881,12 +943,12 @@ async function verAnexo(arquivo, visual) {
   const a = p && p.anexos.find((x) => x.arquivo === arquivo);
   if (!a) return;
   if (visual === 'imagem') { abrirVisor({ titulo: a.titulo, sub: a.arquivo, imagem: urlAnexo(p.id, a.arquivo) }); return; }
-  visorCarregando(a.titulo);
+  const meu = visorCarregando(a.titulo);
   try {
     const r = await api(`/api/sql/programas/${encodeURIComponent(p.id)}/texto?caminho=${encodeURIComponent(arquivo)}`);
-    abrirVisor({ titulo: a.titulo, sub: a.arquivo, texto: r.texto, nome: arquivo.split('/').pop() });
+    if (meu === visorPedido) abrirVisor({ titulo: a.titulo, sub: a.arquivo, texto: r.texto, nome: arquivo.split('/').pop() });
   } catch (e) {
-    abrirVisor({ titulo: a.titulo, sub: 'erro', texto: e.message });
+    if (meu === visorPedido) abrirVisor({ titulo: a.titulo, sub: 'erro', texto: e.message });
   }
 }
 
@@ -950,8 +1012,8 @@ function camposPrograma(p) {
   const sistemas = `<option value="">nenhum</option>${sql.sistemas.map((s) => `<option value="${esc(s.id)}"${p && p.sistema_relacionado === s.id ? ' selected' : ''}>${esc(s.nome)} (${esc(s.id)})</option>`).join('')}
     ${p && p.sistema_relacionado && !sql.sistemas.some((s) => s.id === p.sistema_relacionado) ? `<option value="${esc(p.sistema_relacionado)}" selected>${esc(p.sistema_relacionado)}</option>` : ''}`;
   return `
-    <label>Nome<input name="nome" maxlength="200" required value="${esc(p ? p.nome : '')}" placeholder="Ex.: Alerta de raio V3"></label>
-    ${p ? '' : `<label>Identificador (nome da pasta)<input name="id" maxlength="60" required pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="alerta-raio-v3" spellcheck="false">
+    <label>Nome<input name="nome" maxlength="200" required value="${esc(p ? p.nome : '')}" placeholder="Ex.: Aviso de chegada V3"></label>
+    ${p ? '' : `<label>Identificador (nome da pasta)<input name="id" maxlength="60" required pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="aviso-chegada-v3" spellcheck="false">
       <span class="sql-ajuda">Letras minúsculas, números e hífens. Não muda depois.</span></label>`}
     <label>O que faz<textarea name="descricao" rows="3" maxlength="4000" placeholder="Em uma ou duas frases, para quem não conhece o programa.">${esc(p ? p.descricao : '')}</textarea></label>
     <div class="sql-form-linha">
@@ -978,7 +1040,7 @@ async function novoPrograma(objetoSugerido = null) {
     aoEnviar: async (raiz) => {
       const d = { ...dadosPrograma(raiz), id: valor(raiz, 'id') };
       if (!d.nome) throw new Error('Preencha o nome.');
-      if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(d.id)) throw new Error('Identificador: só letras minúsculas, números e hífens (ex.: alerta-raio-v3).');
+      if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(d.id)) throw new Error('Identificador: só letras minúsculas, números e hífens (ex.: aviso-chegada-v3).');
       return api('/api/sql/programas', { corpo: d });
     },
   });
@@ -1221,10 +1283,15 @@ function fecharDescobrir(fundo = true) {
 }
 
 async function carregarDescobrir(forcar = false) {
+  // Abrir e logo clicar em "Procurar de novo": só a última resposta vale.
+  const meu = ++sqlDescobrirPedido;
   try {
-    sqlDescobrir = await api(`/api/sql/descobrir${forcar ? '?forcar=1' : ''}`);
+    const r = await api(`/api/sql/descobrir${forcar ? '?forcar=1' : ''}`, { timeout: forcar ? 0 : undefined });
+    if (meu !== sqlDescobrirPedido) return;
+    sqlDescobrir = r;
     desenharDescobrir();
   } catch (e) {
+    if (meu !== sqlDescobrirPedido) return;
     $('#sql-descobrir-sugestoes').innerHTML = `<div class="caixa erro">${esc(e.message)}</div><button class="btn" data-sql="descobrir-atualizar">Tentar de novo</button>`;
   }
 }
@@ -1248,7 +1315,7 @@ function itemSugestao(o, extra = '', livre = false) {
 function desenharDescobrir() {
   const d = sqlDescobrir;
   const origem = (o) => `<div class="suave sql-sug-origem">Criado em: ${o.origens.slice(0, 3).map((x) => `<code>${esc(x.repo)}/${esc(x.caminho)}</code>`).join(', ')}${o.origens.length > 3 ? ` e mais ${o.origens.length - 3}` : ''}</div>`;
-  const pastas = d.pastas.length ? `${d.pastas.length} pasta(s) de repositórios` : 'nenhuma pasta de repositório';
+  const pastas = d.pastas.length ? plural(d.pastas.length, 'pasta de repositório', 'pastas de repositórios') : 'nenhuma pasta de repositório';
   $('#sql-descobrir-sugestoes').innerHTML = `
     <div class="bloco-topo"><span class="suave">Banco lido ${esc(relativo(d.lido_em))} · scripts de ${esc(pastas)}</span>
       <button class="btn pequeno" data-sql="descobrir-atualizar">Procurar de novo</button></div>
@@ -1274,7 +1341,7 @@ async function buscarLivre() {
   try {
     sqlLivre = await api(`/api/sql/buscar?${params}`);
     box.innerHTML = sqlLivre.itens.length
-      ? `<p class="suave">${numero(sqlLivre.total)} objeto(s)${sqlLivre.total > sqlLivre.itens.length ? `, mostrando os ${sqlLivre.itens.length} alterados mais recentemente` : ''}.</p>${sqlLivre.itens.map((o) => itemSugestao(o, '', true)).join('')}`
+      ? `<p class="suave">${plural(sqlLivre.total, 'objeto', 'objetos')}${sqlLivre.total > sqlLivre.itens.length ? `, mostrando os ${sqlLivre.itens.length} alterados mais recentemente` : ''}.</p>${sqlLivre.itens.map((o) => itemSugestao(o, '', true)).join('')}`
       : '<p class="sql-vazio-curto">Nenhum objeto com esse filtro.</p>';
   } catch (e) { box.innerHTML = `<div class="caixa erro">${esc(e.message)}</div>`; }
 }
@@ -1305,11 +1372,16 @@ async function ignorarSugestao(nome) {
 
 // ---------- git ----------
 async function enviarGit() {
+  if (sqlEnviandoGit) return; // "Tentar de novo" clicado duas vezes: um envio só
+  sqlEnviandoGit = true;
+  desenharFontesSql();
   try {
     const r = await api('/api/sql/git/enviar', { corpo: {} });
     if (r.enviado) aviso('Alterações enviadas ao GitHub.');
     else aviso(`Ainda não foi: ${r.erro}`, true);
   } catch (e) { aviso(e.message, true); }
+  finally { sqlEnviandoGit = false; }
+  desenharFontesSql();
   carregarSql();
 }
 
@@ -1332,7 +1404,7 @@ document.addEventListener('click', (ev) => {
     // Clique em botão/link dentro da linha: o mais interno vale.
     if (sqlVoltarDescobrir) sqlVoltarDescobrir = false;
     abrirProgramaSql(d.programa, d.objeto || null);
-  } else if (acao === 'atualizar') carregarSql(true);
+  } else if (acao === 'atualizar') carregarSql(true, true);
   else if (acao === 'filtro') { sqlFiltro = d.valor; guardar('sql-filtro', sqlFiltro); desenharChipsSql(); desenharListaSql(); }
   else if (acao === 'resumo') {
     const alvo = d.alvo;
@@ -1439,11 +1511,16 @@ $('#sql-visor-busca').addEventListener('keydown', (ev) => {
   else if (ev.key === 'Escape' && ev.target.value) { ev.preventDefault(); ev.stopPropagation(); ev.target.value = ''; desenharVisor(); }
 });
 $('#sql-busca-livre').addEventListener('submit', (ev) => { ev.preventDefault(); buscarLivre(); });
+// Linha do programa pelo teclado: em tela estreita o botão "Abrir" some e a linha é o caminho.
+$('#sql-lista').addEventListener('keydown', (ev) => {
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('.sql-prog')) { ev.preventDefault(); ev.target.click(); }
+});
 $('#fundo-gaveta').addEventListener('click', () => { if (sqlAberto || !$('#sql-gaveta').hidden) { sqlVoltarDescobrir = false; fecharGavetaOuVoltar(); } if (sqlDescobrirAberto) fecharDescobrir(); });
 
 // Esc: fecha primeiro o visor, depois a gaveta. Em captura, antes do Esc do painel.js.
 window.addEventListener('keydown', (ev) => {
-  if (ev.key !== 'Escape' || $('#modal').open || $('#sql-dialogo').open || ev.defaultPrevented) return;
+  // Com um <dialog> aberto por cima, o Esc fecha só ele.
+  if (ev.key !== 'Escape' || $('dialog[open]') || ev.defaultPrevented) return;
   // Esc com texto na busca do visor só limpa a busca (o listener do campo trata).
   if (ev.target === $('#sql-visor-busca') && ev.target.value) return;
   if (!$('#sql-gaveta').hidden) {
@@ -1459,8 +1536,10 @@ window.addEventListener('keydown', (ev) => {
 setInterval(() => {
   if (document.hidden) return;
   const naAba = abaAtual === 'sql';
-  if (naAba ? Date.now() - sqlCarregadoEm >= 55000 : Date.now() - sqlCarregadoEm >= 300000) carregarSql();
-}, 15000);
+  // Depois de uma falha, espera o mesmo intervalo (não a cada 15 s) para tentar de novo.
+  const ultima = Math.max(sqlCarregadoEm, sqlFalhouEm);
+  if (Date.now() - ultima >= (naAba ? 55000 : 300000)) carregarSql();
+}, 18000);
 // Relativos ("há 3 min") andam sozinhos sem ir ao servidor.
 setInterval(() => { if (!document.hidden && abaAtual === 'sql' && sql) desenharFontesSql(); }, 30000);
 

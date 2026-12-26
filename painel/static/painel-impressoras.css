@@ -1,0 +1,32 @@
+/* Card "Impressoras" da aba Rede (painel-impressoras.js). */
+.rede-imp-cartao { margin-bottom: 16px; }
+.imp-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; padding: 16px; align-items: start; }
+.imp-item { border: 1px solid var(--borda); border-radius: var(--raio); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.imp-item.nivel-erro { border-color: var(--erro); }
+.imp-item.nivel-alerta { border-color: var(--alerta); }
+.imp-item header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.imp-item header > div { min-width: 0; }
+.imp-item h3, .imp-salas h3 { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
+.imp-item .suave { font-size: 12.5px; }
+.imp-nota { margin: 0; font-size: 12.5px; color: var(--suave); }
+.imp-linha { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; }
+.imp-toner, .imp-consumo { display: flex; flex-direction: column; gap: 5px; }
+.imp-medidor { width: 100%; height: 6px; border-radius: 3px; --m: var(--primaria); }
+.imp-medidor.alerta { --m: var(--alerta); }
+.imp-medidor.erro { --m: var(--erro); }
+.imp-medidor .trilho { fill: color-mix(in srgb, var(--m) 18%, var(--superficie)); }
+.imp-medidor .cheio { fill: var(--m); }
+.imp-consumo dl { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; }
+.imp-consumo dt { font-size: 12px; color: var(--suave); }
+.imp-consumo dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.imp-barras { width: 100%; height: auto; display: block; }
+.imp-barras .barra { fill: var(--primaria); }
+.imp-barras .alvo { fill: transparent; }
+.imp-barras g:hover .alvo { fill: var(--superficie-3); }
+.imp-barras line { stroke: var(--borda-forte); stroke-width: 1; }
+.imp-reserva { margin: 0; font-size: 13px; }
+.imp-item details { font-size: 13px; border-top: 1px solid var(--borda); padding-top: 8px; }
+.imp-item summary { cursor: pointer; color: var(--suave); }
+.imp-item details ul { margin: 6px 0; padding-left: 18px; }
+.imp-salas { padding: 0 16px 16px; max-width: 640px; }
+@media (max-width: 640px) { .imp-grade { grid-template-columns: minmax(0, 1fr); padding: 12px; } }

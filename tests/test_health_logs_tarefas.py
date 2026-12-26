@@ -1,5 +1,4 @@
-"""Checagem HTTP, erros novos no .err.log, download de logs e filtro de tarefas
-(tarefas 4, 5 e 6 de docs/melhorias-painel.md).
+"""Checagem HTTP, erros novos no .err.log, download de logs e filtro de tarefas.
 
 Rodar da raiz do repositório, com o Python da venv do painel:
     python -m unittest discover -s tests
@@ -204,7 +203,7 @@ class TestErrosNovos(unittest.TestCase):
 
     def test_conta_so_linhas_de_erro_novas(self):
         self.assertEqual(self.ver()['n'], 0)  # o que já estava no arquivo não conta
-        self.escrever('INFO:waitress:Serving on http://0.0.0.0:5000\nWARNING: aviso\n')
+        self.escrever('INFO:waitress:Serving on http://0.0.0.0:8000\nWARNING: aviso\n')
         self.assertEqual(self.ver()['n'], 0)
         self.escrever('Traceback (most recent call last):\n  File "x.py"\nValueError: ruim\n'
                       'ERROR:root:falhou <script>\nerro ao enviar mensagem\nDeprecationWarning ERROR ignorada\n')

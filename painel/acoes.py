@@ -128,8 +128,34 @@ def _conferir_http(ctx, s, modo, espera=HTTP_ESPERA, pausa=3):
         time.sleep(pausa)
 
 
+# Quem foi parado de propósito pelo painel (a última ação no serviço foi um "Parar" que deu certo). O app.py
+# liga isto à fila; sem ele, ninguém conta como parado de propósito (um serviço que caiu sozinho é iniciado).
+foi_parado_pelo_painel = lambda sid: False  # noqa: E731
+
+
+def _parado_de_proposito(ctx, s):
+    return s['id'] in (ctx.meta.get('parados') or [])
+
+
+def _anotar_parados(ctx, alvos):
+    """Quem estava parado antes da tarefa continua parado (só reinstala). Numa tarefa refeita, vale a lista
+    da original: o serviço pode estar parado só porque a original caiu no meio."""
+    if 'parados' not in ctx.meta:
+        ctx.meta['parados'] = [s['id'] for s, _ in alvos
+                               if estado_servico(s) == 'stopped' and foi_parado_pelo_painel(s['id'])]
+    if ctx.meta['parados']:
+        ctx.log('Parados antes desta tarefa (continuam parados): ' + ', '.join(ctx.meta['parados']))
+
+
 def _reinstalar(ctx, s, modo, dica=True):
     """preparar-servico.ps1 no modo em que o serviço já está (não muda porta teste/produção)."""
+    if _parado_de_proposito(ctx, s):
+        ctx.passo(f'preparar-servico.ps1 -Id {s["id"]} -Modo {modo} -NaoIniciar (estava parado: continua parado)')
+        codigo = ctx.rodar(powershell(config.SCRIPTS_DIR / 'preparar-servico.ps1', '-Id', s['id'], '-Modo', modo,
+                                      '-NaoIniciar'), timeout=TIMEOUT_PREPARAR)
+        if codigo != 0:
+            ctx.falhar(f'preparar-servico.ps1 falhou para {s["id"]} (código {codigo}).')
+        return
     parei = False
     if s['tipo'] == 'node' and s.get('npm') and estado_servico(s) == 'running':
         # npm ci apaga node_modules, que o processo em execução mantém travado no Windows.
@@ -185,17 +211,21 @@ def _clone_travado(ctx, d):
         trava.release()
 
 
-def atualizar_repo(repo, token, alvo_sha=None):
+def atualizar_repo(repo, token, alvo_sha=None, refazer_antes=None):
     def executar(ctx):
         d = config.repo_dir(repo)
         with _clone_travado(ctx, d):
-            return _atualizar(ctx, d, repo, token, alvo_sha)
+            return _atualizar(ctx, d, repo, token, alvo_sha, refazer_antes)
     return executar
 
 
-def _atualizar(ctx, d, repo, token, alvo_sha=None):
+def _atualizar(ctx, d, repo, token, alvo_sha=None, refazer_antes=None):
     """Fast-forward para `alvo_sha` (o commit que a tela mostrou / que foi homologado) ou, sem ele, para o
-    último do GitHub. Assim não entra na produção um commit que chegou entre a tela e o clique."""
+    último do GitHub. Assim não entra na produção um commit que chegou entre a tela e o clique.
+
+    `refazer_antes`: refaz uma atualização interrompida. Se o código já estiver no alvo (o painel caiu
+    depois do merge), reinstala mesmo assim, com a volta automática indo para a versão de antes da original.
+    """
     ctx.passo(f'Buscando {repo} no GitHub')
     if _git(ctx, d, 'fetch', '--prune', 'origin', env=git_ops.ambiente(token), timeout=300):
         ctx.falhar('Não foi possível buscar no GitHub (token, rede?).')
@@ -209,16 +239,23 @@ def _atualizar(ctx, d, repo, token, alvo_sha=None):
             git_ops.git(d, 'merge-base', '--is-ancestor', 'HEAD', alvo_sha)
     except git_ops.GitErro:
         ctx.falhar(f'O commit {str(alvo)[:7]} não existe neste clone ou não é continuação da versão atual. Nada foi feito.')
-    if not novos:
+    if not novos and refazer_antes and refazer_antes != info['sha']:
+        _anotar_parados(ctx, _servicos_instalados(repo))
+        ctx.meta['antes'] = refazer_antes
+        ctx.meta['depois'] = info['sha']
+        ctx.passo(f"O código já está em {info['sha'][:7]} (a tarefa original caiu depois de baixar): reinstalando")
+    elif not novos:
         return 'Já estava na última versão; nada foi reiniciado.' if not alvo_sha else \
             f'Já estava em {alvo_sha[:7]}; nada foi reiniciado.'
-    ctx.meta['antes'] = info['sha']
-    ctx.passo(f"Aplicando {novos} commit(s) novo(s)")
-    if _git(ctx, d, 'merge', '--ff-only', alvo, env=git_ops.ambiente()):
-        ctx.falhar('git merge --ff-only falhou.')
-    ctx.meta['depois'] = git_ops.git(d, 'rev-parse', 'HEAD')
-    _git(ctx, d, 'log', '--oneline', f"{ctx.meta['antes']}..HEAD", env=git_ops.ambiente())
-    alvos = _servicos_instalados(repo)
+    else:
+        _anotar_parados(ctx, _servicos_instalados(repo))
+        ctx.meta['antes'] = refazer_antes or info['sha']
+        ctx.passo(f"Aplicando {novos} commit(s) novo(s)")
+        if _git(ctx, d, 'merge', '--ff-only', alvo, env=git_ops.ambiente()):
+            ctx.falhar('git merge --ff-only falhou.')
+        ctx.meta['depois'] = git_ops.git(d, 'rev-parse', 'HEAD')
+        _git(ctx, d, 'log', '--oneline', f"{info['sha']}..HEAD", env=git_ops.ambiente())
+    alvos = _servicos_instalados(repo)  # depois do merge: na infra, o servicos.json pode ter mudado
     if repo == config.INFRA_REPO:
         # Infra e o próprio painel seguem o fluxo de sempre, sem volta automática.
         for s, modo in alvos:
@@ -229,7 +266,14 @@ def _atualizar(ctx, d, repo, token, alvo_sha=None):
         if erro:
             _voltar_automatico(ctx, d, repo, alvos, s, erro)
     nomes = ', '.join(s['id'] for s, _ in alvos) or 'nenhum serviço instalado'
-    return f"{repo} em {ctx.meta['depois'][:7]}; reinstalados: {nomes}."
+    return f"{repo} em {ctx.meta['depois'][:7]}; reinstalados: {nomes}." + _nota_parados(ctx)
+
+
+def _nota_parados(ctx):
+    parados = ctx.meta.get('parados') or []
+    if not parados:
+        return ''
+    return f" Continua{'m' if len(parados) > 1 else ''} parado{'s' if len(parados) > 1 else ''}, como estava{'m' if len(parados) > 1 else ''}: {', '.join(parados)}."
 
 
 def _tentar(ctx, s, modo):
@@ -325,9 +369,11 @@ def _voltar(ctx, d, repo, sha):
         ctx.falhar('git reset --keep falhou.')
     ctx.meta['depois'] = sha
     alvos = _servicos_instalados(repo)
+    _anotar_parados(ctx, alvos)
     for s, modo in alvos:
         _reinstalar(ctx, s, modo, dica=False)
-    return f'{repo} de volta em {sha[:7]}. Atenção: o próximo "Atualizar" traz de novo a versão nova.'
+    return (f'{repo} de volta em {sha[:7]}. Atenção: o próximo "Atualizar" traz de novo a versão nova.'
+            + _nota_parados(ctx))
 
 
 # --- conferência do servidor (scripts/configurar-servidor.ps1) ---

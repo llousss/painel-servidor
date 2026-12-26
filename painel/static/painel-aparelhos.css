@@ -1,0 +1,132 @@
+/* Aba Rede (painel-aparelhos.js): busca, resposta direta do IP, subabas, lista única e gaveta do aparelho. */
+
+/* busca */
+.ap-topo { padding: 16px 18px; margin-bottom: 14px; }
+.ap-topo-linha { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 10px; }
+.ap-pergunta { font-size: 16px; font-weight: 650; }
+.ap-varredura { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.ap-busca-caixa { position: relative; }
+.ap-busca-caixa svg {
+  position: absolute; left: 14px; top: 50%; width: 20px; height: 20px; margin-top: -10px; pointer-events: none;
+  fill: none; stroke: var(--suave); stroke-width: 1.8; stroke-linecap: round;
+}
+.ap-busca-caixa input[type=search] {
+  width: 100%; box-sizing: border-box; min-height: 48px; padding: 10px 48px 10px 44px; font: inherit; font-size: 17px;
+  color: var(--texto); background: var(--superficie); border: 1px solid var(--borda-forte); border-radius: var(--raio);
+}
+.ap-busca-caixa input:focus-visible { outline: 2px solid var(--primaria); outline-offset: 0; border-color: var(--primaria); }
+.ap-busca-caixa kbd {
+  position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font: 600 12px/1 inherit; color: var(--suave);
+  border: 1px solid var(--borda-forte); border-radius: 5px; padding: 4px 7px; background: var(--superficie-2);
+}
+.ap-busca-caixa input:focus ~ kbd, .ap-busca-caixa input:not(:placeholder-shown) ~ kbd { display: none; }
+.ap-dica { margin: 8px 0 0; font-size: 13px; }
+.ap-exemplo, .ap-link {
+  font: inherit; color: var(--primaria); background: none; border: 0; padding: 0; cursor: pointer; text-align: left;
+  text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--primaria) 40%, transparent); text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.ap-exemplo:hover, .ap-link:hover { text-decoration-color: currentColor; }
+.ap-link { font-weight: 600; }
+.ap-exemplo:focus-visible, .ap-link:focus-visible, .ap-nome:focus-visible, .ap-copiar:focus-visible, .ap-ordem:focus-visible {
+  outline: 2px solid var(--primaria); outline-offset: 2px; border-radius: 3px;
+}
+
+/* resposta direta: quem está com o IP */
+.ap-resposta {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; margin-top: 12px;
+  padding: 12px 14px; border-radius: 8px; background: var(--neutro-fundo); color: var(--texto);
+}
+.ap-resposta.ok { background: var(--ok-fundo); }
+.ap-resposta.erro { background: var(--erro-fundo); }
+.ap-resposta p { margin: 0; }
+.ap-resposta p + p { margin-top: 3px; font-size: 13px; }
+.ap-resposta .suave { color: color-mix(in srgb, var(--texto) 78%, transparent); }
+.ap-resposta-titulo { font-size: 16px; }
+.ap-resposta-acoes { display: flex; gap: 8px; }
+
+/* subabas */
+.ap-subabas { display: flex; gap: 2px; margin-bottom: 14px; border-bottom: 1px solid var(--borda); overflow-x: auto; scrollbar-width: none; }
+.ap-subaba {
+  display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 14px; font-weight: 500; white-space: nowrap;
+  color: var(--suave); background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 12px; cursor: pointer;
+}
+.ap-subaba:hover { color: var(--texto); }
+.ap-subaba[aria-selected="true"] { color: var(--texto); font-weight: 600; border-bottom-color: var(--primaria); }
+.ap-subaba:focus-visible { outline: 2px solid var(--primaria); outline-offset: -2px; border-radius: 6px; }
+.ap-secao > .cartao { margin-bottom: 14px; }
+
+/* lista */
+.ap-barra { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 14px 16px 0; }
+.ap-barra-acoes { padding-top: 10px; font-size: 13px; }
+.ap-barra-acoes a.btn { text-decoration: none; }
+.ap-barra-lado { display: flex; align-items: center; gap: 8px; }
+.ap-barra-lado select {
+  font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--borda-forte); border-radius: 6px;
+  background: var(--superficie); color: var(--texto); max-width: 220px;
+}
+.ap-barra-lado .alternar button { padding: 5px 12px; }
+.ap-tabela { font-size: 13.5px; }
+.ap-tabela td { padding-top: 9px; padding-bottom: 9px; }
+.ap-ordem { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; white-space: nowrap; }
+.ap-ordem:hover { color: var(--texto); }
+.ap-nome-caixa { display: flex; gap: 10px; align-items: flex-start; }
+.ap-nome-caixa > div { min-width: 0; }
+.ap-icone { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--suave); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.ap-nome { font: inherit; font-weight: 600; color: var(--texto); background: none; border: 0; padding: 0; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.rede-linha:hover .ap-nome { text-decoration: underline; text-underline-offset: 3px; }
+.ap-tabela mark, .ap-nome mark { background: color-mix(in srgb, var(--primaria) 24%, transparent); color: inherit; border-radius: 2px; }
+.ap-col-ip { white-space: nowrap; }
+.ap-copiar { background: none; border: 0; padding: 3px; margin-left: 4px; cursor: pointer; vertical-align: -4px; border-radius: 4px; opacity: .55; }
+.ap-copiar svg { display: block; width: 15px; height: 15px; fill: none; stroke: var(--suave); stroke-width: 1.7; stroke-linejoin: round; }
+.rede-linha:hover .ap-copiar, .ap-copiar:focus-visible { opacity: 1; }
+.ap-copiar:hover { background: var(--superficie-3); }
+.ap-col-rede { white-space: nowrap; }
+.ap-estado-rede { display: inline-flex; align-items: center; gap: 7px; color: var(--suave); }
+.ap-estado-rede.agora { color: var(--texto); }
+.ap-col-acao { text-align: right; width: 1%; }
+.ap-oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ap-grupo th { background: var(--superficie-2); padding: 8px; font-size: 13px; font-weight: 400; color: var(--texto); }
+.ap-grupo th > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ap-grupo a.btn { text-decoration: none; flex: none; }
+#rede-lista .vazio p { margin: 0 0 8px; }
+
+/* gaveta */
+.ap-gaveta-acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.ap-gaveta-acoes a.btn { text-decoration: none; }
+.ap-gaveta .caixa { margin: 12px 0 0; }
+.ap-bloco { margin-top: 20px; font-size: 13.5px; }
+.ap-bloco h3 { font-size: 13px; color: var(--suave); font-weight: 600; margin: 0 0 6px; }
+.ap-bloco p { margin: 0; }
+.ap-bloco .rede-dl { gap: 7px 16px; }
+.ap-itens { list-style: none; margin: 0; padding: 0; }
+.ap-itens li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid var(--borda); }
+.ap-itens li:first-child { border-top: 0; }
+
+@container conteudo (max-width: 1000px) { .ap-col-imp { display: none; } }
+/* celular: cada linha vira um cartão de duas colunas, sem rolagem lateral */
+@media (max-width: 760px) {
+  .ap-topo { padding: 14px 12px; }
+  .ap-busca-caixa kbd { display: none; }
+  .ap-busca-caixa input[type=search] { padding-right: 12px; }
+  .ap-varredura { width: 100%; justify-content: space-between; }
+  .ap-resposta-acoes { width: 100%; }
+  .ap-sep { display: block; height: 0; overflow: hidden; }
+  .ap-barra { padding: 12px 12px 0; }
+  .ap-barra-lado { width: 100%; }
+  .ap-barra-lado select { flex: 1; max-width: none; min-height: 40px; }
+  .ap-barra-lado .alternar button { min-height: 38px; }
+  .ap-tabela, .ap-tabela tbody { display: block; }
+  .ap-tabela thead { display: none; }
+  .ap-tabela tr { display: grid; grid-template-columns: minmax(0, 1fr) 142px; gap: 4px 10px; padding: 10px 4px; border-bottom: 1px solid var(--borda); }
+  .ap-tabela td, .ap-tabela th { border: 0; padding: 0; }
+  .ap-tabela .rede-linha td:first-child { box-shadow: none; }
+  .ap-col-sala > .suave { display: none; }
+  .ap-col-sala, .ap-col-rede { font-size: 13px; }
+  .ap-col-sala { padding-left: 30px !important; }
+  .ap-col-imp, .ap-tabela .ap-col-acao:empty { display: none; }
+  .ap-col-acao { grid-column: 1 / -1; width: auto; }
+  .ap-copiar { padding: 8px; margin: -6px -4px -6px 0; }
+  .ap-tabela .ap-grupo, .ap-tabela .ap-grupo-vazio { display: block; }
+  .ap-tabela .ap-grupo { background: var(--superficie-2); padding: 8px; }
+}

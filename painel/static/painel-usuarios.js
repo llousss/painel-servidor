@@ -16,6 +16,7 @@ function abrirUsuarios(id) {
   $('#usuarios-login-rotulo').textContent = cfg.login_rotulo || 'Login';
   $('#usuarios-senha-rotulo').textContent = `Senha (mín. ${usuariosTela.senhaMin})`;
   fecharFormUsuario();
+  $('#usuarios-erro').hidden = true;
   $('#usuarios-lista').innerHTML = '<p class="suave">Carregando…</p>';
   $('#usuarios-dialogo').showModal();
   carregarUsuarios();
@@ -120,12 +121,20 @@ $('#usuarios-dialogo').addEventListener('click', async (ev) => {
         + '<p class="suave">Para só bloquear por um tempo, use "Desativar".</p>' });
     if (!ok) return;
   }
+  if (acao === 'desativar') {
+    const ok = await confirmar({ titulo: `Desativar ${login}?`, botao: 'Desativar', perigo: true,
+      corpo: '<p>A sessão aberta com esse login no sistema é encerrada na hora, e o login fica bloqueado até alguém ativar de novo.</p><p class="suave">Nada é apagado.</p>' });
+    if (!ok) return;
+  }
+  $('#usuarios-erro').hidden = true;
   b.disabled = true;
   try {
     await enviarUsuario({ acao, login });
     aviso({ ativar: `${login} ativado.`, desativar: `${login} desativado (saiu do sistema).`, remover: `${login} removido.` }[acao]);
   } catch (e) {
-    aviso(e.message, true);
+    // O erro fica no próprio diálogo, perto do botão (o aviso de baixo some sozinho).
+    $('#usuarios-erro').textContent = e.message;
+    $('#usuarios-erro').hidden = false;
     b.disabled = false;
   }
 });

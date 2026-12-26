@@ -12,6 +12,7 @@ let detalheId = null;
 let tarefaAberta = null;
 let saidaFim = 0;
 let historicoDetalhe = null; // { id, tarefas } do sistema aberto na gaveta
+let focoDetalhe = null; // classe da caixa da gaveta para onde rolar ao abrir (ex.: 'interrompida')
 let filtroTarefas = '';
 
 // ---------- utilitários ----------
@@ -35,18 +36,55 @@ function trocarHtml(el, html) {
   }
 }
 
+// Tempo ocioso da sessão (3.3): só conta como uso o pedido feito logo depois de a pessoa mexer na tela. As
+// consultas automáticas de uma aba esquecida não mantêm a sessão viva (vence em 4 h sem uso, 12 h no total).
+let ultimaInteracao = Date.now();
+['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((ev) =>
+  addEventListener(ev, () => { ultimaInteracao = Date.now(); }, { capture: true, passive: true }));
+function cabecalhosApi() {
+  const h = { 'X-CSRF-Token': CSRF };
+  if (Date.now() - ultimaInteracao < 120000) h['X-Painel-Ativo'] = '1';
+  return h;
+}
+
+// Leitura (GET) presa não pode deixar a tela em "Carregando…" para sempre: desiste depois de
+// opcoes.timeout ms (padrão 60 s). Ação (POST) não tem limite: o servidor pode estar no meio dela.
+// opcoes.memoria = { etag, dados } de uma leitura que se repete: manda o ETag da última e, se o servidor diz que nada
+// mudou (304), devolve o mesmo objeto de antes (quem chama compara com === e nem redesenha).
+const LIMITE_LEITURA = 60000;
 async function api(caminho, opcoes = {}) {
-  const init = { headers: { 'X-CSRF-Token': CSRF } };
+  const init = { headers: cabecalhosApi() };
   if (opcoes.corpo !== undefined) {
     init.method = 'POST';
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(opcoes.corpo);
   }
-  const resp = await fetch(caminho, init);
-  if (resp.status === 401) { location.href = '/login'; throw new Error('Sessão expirada'); }
-  const dados = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(dados.erro || `Erro ${resp.status}`);
-  return dados;
+  const { memoria } = opcoes;
+  if (memoria && memoria.etag) init.headers['If-None-Match'] = memoria.etag;
+  const limite = opcoes.timeout ?? (opcoes.corpo === undefined ? LIMITE_LEITURA : 0);
+  const controle = limite ? new AbortController() : null;
+  const relogio = controle && setTimeout(() => controle.abort(), limite);
+  if (controle) init.signal = controle.signal;
+  const demorou = () => new Error(`O painel demorou mais de ${Math.round(limite / 1000)} s para responder. Tente de novo.`);
+  let resp;
+  let dados;
+  try {
+    try {
+      resp = await fetch(caminho, init);
+    } catch (e) { // o fetch só rejeita sem resposta nenhuma: rede caiu, painel fora do ar ou passou do limite
+      if (controle && controle.signal.aborted) throw demorou();
+      throw new Error('Sem conexão com o painel: o servidor não respondeu (rede ou painel fora do ar).');
+    }
+    if (resp.status === 401) { location.href = '/login'; throw new Error('Sessão expirada'); }
+    if (resp.status === 304 && memoria) return memoria.dados;
+    dados = await resp.json().catch(() => null);
+    if (controle && controle.signal.aborted) throw demorou();
+  } finally { clearTimeout(relogio); }
+  if (!resp.ok) {
+    throw new Error((dados && dados.erro) || (resp.status >= 502 ? `O painel não respondeu (HTTP ${resp.status}).` : `Erro ${resp.status}`));
+  }
+  if (memoria && dados) { memoria.etag = resp.headers.get('ETag'); memoria.dados = dados; }
+  return dados || {};
 }
 
 let avisoTimer = null;
@@ -58,6 +96,45 @@ function aviso(texto, erro = false) {
   clearTimeout(avisoTimer);
   avisoTimer = setTimeout(() => { el.hidden = true; }, erro ? 8000 : 4000);
 }
+
+// Leituras periódicas (setInterval): uma por vez por chave. Numa máquina lenta, ou com o painel
+// demorando, os pedidos não se empilham; o próximo ciclo só pede de novo quando o anterior voltou.
+const lendoAgora = new Set();
+function umaPorVez(chave, fn) {
+  if (lendoAgora.has(chave)) return;
+  lendoAgora.add(chave);
+  Promise.resolve().then(fn).catch(() => {}).finally(() => lendoAgora.delete(chave));
+}
+
+// Falha numa leitura periódica: avisa uma vez por sequência de falhas (não a cada 2,5 s);
+// depois de uma leitura que deu certo, a próxima falha volta a avisar.
+const leiturasFalhando = new Set();
+function avisoLeitura(chave, e) {
+  if (leiturasFalhando.has(chave)) return;
+  leiturasFalhando.add(chave);
+  aviso(e.message, true);
+}
+const leituraOk = (chave) => leiturasFalhando.delete(chave);
+
+// Lista que ainda não tinha carregado e falhou: a mensagem e um "Tentar de novo" no lugar do
+// "Carregando…" (sem isso, a tela fica esperando para sempre). fn = a leitura a refazer.
+const tentativas = {};
+function erroCarga(el, e, chave, fn) {
+  tentativas[chave] = fn;
+  // trocarHtml: a leitura periódica que falha de novo não recria o botão (o foco do teclado fica nele).
+  trocarHtml(el, `<div class="erro-carga"><p class="erro">${esc(e.message)}</p>
+    <button type="button" class="btn pequeno" data-tentar="${esc(chave)}">Tentar de novo</button></div>`);
+}
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-tentar]');
+  if (!b || b.disabled || !tentativas[b.dataset.tentar]) return;
+  b.disabled = true;
+  b.textContent = 'Tentando…';
+  // Falhou de novo com a mesma mensagem: o erroCarga não redesenha, então o botão volta aqui.
+  Promise.resolve(tentativas[b.dataset.tentar]()).finally(() => {
+    if (b.isConnected) { b.disabled = false; b.textContent = 'Tentar de novo'; }
+  });
+});
 
 function data(iso) {
   if (!iso) return null;
@@ -90,6 +167,19 @@ const desde = (iso) => (data(iso) ? tempo((Date.now() - data(iso)) / 1000) : '')
 const numero = (v, casas = 0) => Number(v).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
 const memoria = (mb) => (mb >= 1024 ? `${numero(mb / 1024, 1)} GB` : `${numero(mb)} MB`);
 
+// Chip ou botão de alternar: a classe "ativo" (visual) e o aria-pressed (leitor de tela) andam juntos.
+function marcar(el, sim) {
+  el.classList.toggle('ativo', sim);
+  el.setAttribute('aria-pressed', String(sim));
+}
+
+// Nome acessível de um cartão de resumo: rótulo, número e detalhe em texto puro (o valor tem <small>).
+function nomeCartao(rotulo, valor, detalhe) {
+  const t = document.createElement('template');
+  t.innerHTML = `${rotulo}: ${valor}${detalhe ? `. ${detalhe}` : ''}`;
+  return esc(t.content.textContent.replace(/\s+/g, ' ').trim());
+}
+
 function guardar(chave, valor) { try { localStorage.setItem(`painel.${chave}`, valor); } catch (e) { /* sem storage */ } }
 function lembrar(chave, padrao) { try { return localStorage.getItem(`painel.${chave}`) ?? padrao; } catch (e) { return padrao; } }
 
@@ -120,9 +210,24 @@ function confirmar({ titulo, corpo, botao = 'Confirmar', exigir = null, perigo =
     }, { once: true });
     modal.returnValue = '';
     modal.showModal();
-    (exigir ? $('#modal-texto') : ok).focus();
+    // Ação perigosa: o foco fica no "Cancelar" (um Enter reflexo não para um sistema).
+    (exigir ? $('#modal-texto') : perigo ? $('#modal-cancelar') : ok).focus();
   });
 }
+
+// ---------- aviso por cima dos diálogos ----------
+// Um <dialog> aberto com showModal() fica na top layer, acima de qualquer z-index: o #aviso (popover="manual")
+// entra na top layer também, a cada aviso novo, para não ficar escurecido atrás do fundo do diálogo. Observa o
+// elemento em vez de mexer em aviso(), que só troca hidden, classe e texto.
+(() => {
+  const el = $('#aviso');
+  if (!el || typeof el.showPopover !== 'function') return;
+  new MutationObserver(() => {
+    const aberto = el.matches(':popover-open');
+    if (aberto) el.hidePopover(); // reabrir põe o aviso acima de um diálogo aberto depois dele
+    if (!el.hidden) el.showPopover();
+  }).observe(el, { attributes: true, attributeFilter: ['hidden', 'class'], childList: true, characterData: true, subtree: true });
+})();
 
 // ---------- regras: situação, problemas, atualizações ----------
 const servico = (id) => estado.servicos.find((s) => s.id === id);
@@ -158,111 +263,59 @@ function situacao(s) {
   return r('ok', 'No ar', no_ar);
 }
 
-function problemasDoSistema(s) {
-  const st = s.status || {};
-  const v = versaoDe(s);
-  const lista = [];
-  const add = (nivel, titulo, texto, acoes) => lista.push({ nivel, titulo, texto, acoes, id: s.id });
-  const logs = { rotulo: 'Ver logs', acao: 'detalhes', id: s.id, logs: true };
-  const crit = s.critico ? ' Sistema crítico.' : '';
-  // O próprio painel só reinicia pelo botão do topo (a rota de serviço recusa com 400).
-  const reiniciar = !s.painel ? [{ rotulo: 'Reiniciar', acao: 'reiniciar', id: s.id }]
-    : estado.painel_servico ? [{ rotulo: 'Reiniciar painel', acao: 'reiniciar-painel', id: s.id }] : [];
-  if (st.estado === 'stopped') {
-    add('erro', `${s.nome} está parado`, `O serviço do Windows não está rodando.${crit}`,
-      [{ rotulo: 'Iniciar', acao: 'iniciar', id: s.id, classe: 'primario' }, logs]);
-  } else if (st.estado === 'running' && st.porta_ok === false) {
-    add('erro', `${s.nome} não responde na porta ${st.porta}`, `O processo está rodando, mas a página não abre.${crit}`,
-      [logs, ...reiniciar]);
-  } else if (comErroHttp(s)) {
-    add('erro', `${s.nome} está com erro`, `A porta ${st.porta} abre, mas ${textoHttp(st.http)} (${st.http.caminho}).${crit}`,
-      [logs, ...reiniciar]);
-  } else if (st.estado === 'desconhecido') {
-    add('alerta', `Não consegui ler o estado de ${s.nome}`, st.erro || '', [logs]);
+// "Precisa de atenção": a lista vem pronta do servidor (atencao.py), com a mesma base dos alertas por
+// e-mail e já em ordem (erros, sistema crítico e fora do ar primeiro). Aqui entram só os botões de cada item,
+// o "Já vi" do reinício do servidor e o resumo da aba SQL.
+function acoesDoItem(p) {
+  if (p.tipo === 'impressora' || p.tipo === 'toner') return [{ rotulo: 'Ver impressoras', acao: 'aba-rede', id: 'rede' }];
+  const s = p.id ? servico(p.id) : null;
+  if (!s && p.tipo !== 'boot') return [];
+  // Logs só a partir de operador: para leitura o botão abre a gaveta sem os logs.
+  const logs = document.body.classList.contains('perfil-leitura')
+    ? { rotulo: 'Detalhes', acao: 'detalhes', id: p.id }
+    : { rotulo: 'Ver logs', acao: 'detalhes', id: p.id, logs: true };
+  switch (p.tipo) {
+    case 'fora':
+      if (p.parado) return [{ rotulo: 'Iniciar', acao: 'iniciar', id: s.id, classe: 'primario' }, logs];
+      // O próprio painel só reinicia pelo botão do menu (a rota de serviço recusa com 400).
+      return [logs, ...(s.painel ? [] : [{ rotulo: 'Reiniciar', acao: 'reiniciar', id: s.id }])];
+    case 'erros': return [{ ...logs, log: p.arquivo || undefined }, { rotulo: 'Já vi', acao: 'erros-visto', id: s.id }];
+    case 'instavel': case 'desconhecido': return [logs];
+    case 'teste': case 'alterado': return [{ rotulo: 'Detalhes', acao: 'detalhes', id: s.id }];
+    case 'homologacao': return [{ rotulo: 'Ver teste', acao: 'detalhes', id: s.id }];
+    case 'interrompida': return [{ rotulo: 'Refazer ou voltar', acao: 'detalhes', id: s.id, classe: 'primario', foco: 'interrompida' }];
+    case 'boot': return [{ rotulo: 'Já vi', acao: 'boot-visto', id: p.chave }];
+    default: return [];
   }
-  const en = st.erros_novos;
-  if (st.estado === 'running' && en && en.n > 0) {
-    add('alerta', `${s.nome} escreveu ${en.n} linha(s) de erro desde ${dataHora(en.desde)}`,
-      en.ultima ? `Última: ${en.ultima}` : 'Veja o log de erros do programa.',
-      [{ rotulo: 'Ver logs', acao: 'detalhes', id: s.id, log: en.arquivo, logs: true }, { rotulo: 'Já vi', acao: 'erros-visto', id: s.id }]);
+}
+
+let cacheProblemas = { de: null, chave: '', lista: [] };
+function todosProblemas() {
+  const vistos = bootVistos();
+  const atencaoSql = typeof sql !== 'undefined' && sql && sql.atencao ? sql.atencao : [];
+  const chave = vistos.join(',') + '|' + atencaoSql.length;
+  if (cacheProblemas.de === estado && cacheProblemas.chave === chave) return cacheProblemas.lista;
+  const lista = (estado.atencao || []).filter((p) => p.tipo !== 'boot' || !vistos.includes(p.chave))
+    .map((p) => ({ ...p, acoes: acoesDoItem(p) }));
+  // Resumo da aba SQL (painel-sql.js, carregado depois): um item só, com o primeiro alerta de lá.
+  if (atencaoSql.length) {
+    const n = atencaoSql.length;
+    const item = { tipo: 'sql', chave: 'sql', n, nivel: atencaoSql.some((i) => i.nivel === 'erro') ? 'erro' : 'alerta',
+      titulo: `Aba SQL: ${plural(n, 'item precisa', 'itens precisam')} de atenção`,
+      texto: atencaoSql[0].titulo + (n > 1 ? ` (e mais ${n - 1})` : ''), acoes: [{ rotulo: 'Abrir aba SQL', acao: 'aba-sql', id: 'sql' }] };
+    const pos = item.nivel === 'erro' ? lista.findIndex((p) => p.nivel !== 'erro') : -1;
+    lista.splice(pos < 0 ? lista.length : pos, 0, item);
   }
-  if (st.estado === 'running' && st.reinicios_24h >= 2) {
-    add('alerta', `${s.nome} reiniciou ${st.reinicios_24h} vezes em 24h`,
-      `Pode estar caindo e voltando sozinho. Último: ${dataHora(st.ultimo_reinicio)}.`, [logs]);
-  }
-  if (st.estado === 'running' && st.modo === 'teste' && !s.painel) {
-    add('alerta', `${s.nome} está em modo TESTE`, `Rodando na porta de teste ${st.porta}${s.critico ? ' (bots em DRY_RUN não enviam nada)' : ''}.`,
-      [{ rotulo: 'Detalhes', acao: 'detalhes', id: s.id }]);
-  }
-  if (v.alterado) {
-    add('alerta', `Arquivos alterados direto no servidor (${s.repo})`, 'O "Atualizar" fica bloqueado até isso ser resolvido (git status no servidor).',
-      [{ rotulo: 'Detalhes', acao: 'detalhes', id: s.id }]);
-  }
+  cacheProblemas = { de: estado, chave, lista };
   return lista;
 }
 
-function problemasGerais() {
-  const lista = [];
-  const m = estado.maquina || {};
-  const t = estado.token || {};
-  if (!t.configurado) lista.push({ nivel: 'erro', titulo: 'Token do GitHub não configurado', texto: 'Sem ele o painel não busca versões nem atualiza. Rode scripts\\configurar-token-github.ps1 no servidor.' });
-  else if (t.dias !== null && t.dias <= 30) lista.push({ nivel: t.dias <= 7 ? 'erro' : 'alerta', titulo: t.dias < 0 ? 'Token do GitHub vencido' : `Token do GitHub expira em ${t.dias} dia(s)`, texto: 'Gere um novo no GitHub (Contents: Read-only) e rode scripts\\configurar-token-github.ps1 no servidor.' });
-  if (m.disco_livre_gb != null && m.disco_livre_gb < 10) lista.push({ nivel: m.disco_livre_gb < 5 ? 'erro' : 'alerta', titulo: `Pouco espaço em disco: ${numero(m.disco_livre_gb, 1)} GB livres`, texto: 'Builds, logs e atualizações podem falhar.' });
-  if (m.ram >= 90) lista.push({ nivel: 'alerta', titulo: `Memória do servidor em ${numero(m.ram)}%`, texto: 'Veja na lista quem está usando mais RAM.' });
-  const falhas = Object.entries(estado.repos).filter(([, r]) => r.versao && r.versao.erro_busca);
-  if (falhas.length) {
-    lista.push({ nivel: 'alerta', titulo: `Não consegui buscar ${falhas.length} repositório(s) no GitHub`, texto: `${falhas.map(([n]) => n).join(', ')}: ${falhas[0][1].versao.erro_busca}` });
-  }
-  for (const [repo, r] of Object.entries(estado.repos)) {
-    const h = r.homologacao;
-    if (!h) continue;
-    const id = r.servicos.find((sid) => (h.servicos || []).some((t) => t.id === sid)) || r.servicos[0];
-    const det = { rotulo: 'Ver teste', acao: 'detalhes', id };
-    if (h.situacao === 'falhou') lista.push({ nivel: 'alerta', titulo: `O teste da versão ${h.curto} de ${repo} falhou`, texto: h.erro || 'Veja a saída da tarefa.', acoes: [det] });
-    else if (h.situacao === 'pronto') lista.push({ nivel: 'alerta', titulo: `Versão ${h.curto} de ${repo} em teste, esperando publicar ou descartar`, texto: `Desde ${dataHora(h.criado)}${h.por ? ` (${h.por})` : ''}.`, acoes: [det] });
-  }
-  // Resumo da aba SQL (painel-sql.js, carregado depois): um item só, com o primeiro alerta de lá.
-  const atencaoSql = typeof sql !== 'undefined' && sql && sql.atencao ? sql.atencao : [];
-  if (atencaoSql.length) {
-    const n = atencaoSql.length;
-    lista.push({ nivel: atencaoSql.some((i) => i.nivel === 'erro') ? 'erro' : 'alerta',
-      titulo: `Aba SQL: ${n} item(ns) precisa(m) de atenção`,
-      texto: atencaoSql[0].titulo + (n > 1 ? ` (e mais ${n - 1})` : ''), acoes: [{ rotulo: 'Abrir aba SQL', acao: 'aba-sql', id: 'sql' }] });
-  }
-  return lista;
-}
+const problemasDoSistema = (s) => todosProblemas().filter((p) => p.id === s.id && p.tipo !== 'externo');
+const problemasExterno = (x) => todosProblemas().filter((p) => p.id === x.id && p.tipo === 'externo');
 
 // Itens do reinício do servidor que o usuário já viu ("Já vi"), por boot: `${boot}|${id}`.
 function bootVistos() {
   try { const l = JSON.parse(lembrar('boot-visto', '[]')); return Array.isArray(l) ? l : []; } catch (e) { return []; }
-}
-
-function problemasBoot() {
-  const b = estado.boot_resumo;
-  if (!b || !b.concluido) return [];
-  const vistos = bootVistos();
-  const lista = [];
-  const visto = (id) => vistos.includes(`${b.boot}|${id}`);
-  const jaVi = (id) => ({ rotulo: 'Já vi', acao: 'boot-visto', id: `${b.boot}|${id}` });
-  if (!b.no_horario && !visto('servidor')) {
-    lista.push({ nivel: 'alerta', titulo: `O servidor reiniciou fora de hora (${dataHora(b.boot)})`,
-      texto: `O reinício agendado é às ${estado.reinicio_diario}. Pode ter sido queda de energia ou reinício manual.`, acoes: [jaVi('servidor')] });
-  }
-  const quando = b.no_horario ? `do reinício das ${estado.reinicio_diario}` : 'do reinício do servidor';
-  for (const sid of b.nao_voltaram) {
-    const s = servico(sid);
-    if (!s || visto(sid)) continue;
-    const agoraNoAr = instalado(s) && noAr(s);
-    const jaNoAr = `já está no ar${s.status.desde ? ` desde ${dataHora(s.status.desde)}` : ''}`;
-    // Reconstruído (painel subiu depois da janela): só se sabe que estava fora quando o painel subiu.
-    const texto = b.reconstruido
-      ? `Estava fora do ar quando o painel subiu (${dataHora(b.primeira_coleta)})${agoraNoAr ? `; ${jaNoAr}` : ' e continua fora'}.`
-      : agoraNoAr ? `Não subiu nos 20 min depois do boot; ${jaNoAr}.` : 'Não subiu sozinho nos 20 min depois do boot e continua fora do ar.';
-    lista.push({ nivel: agoraNoAr ? 'alerta' : 'erro', id: sid, texto,
-      titulo: b.reconstruido ? `${s.nome} estava fora do ar depois ${quando}` : `${s.nome} não voltou depois ${quando}`,
-      acoes: [{ rotulo: 'Ver logs', acao: 'detalhes', id: sid, logs: true }, jaVi(sid)] });
-  }
-  return lista;
 }
 
 // ---------- sistemas fora do gerenciador (só leitura) ----------
@@ -281,46 +334,70 @@ function situacaoExterno(x) {
   }
 }
 
-function problemasExterno(x) {
-  const st = x.status || {};
-  if (st.estado === 'stopped') {
-    return [{ nivel: 'alerta', titulo: `${x.nome} está parado`, texto: `Fora do gerenciador — verificar com o fornecedor.${x.observacao ? ` ${x.observacao}` : ''}`, acoes: [] }];
-  }
-  if (st.estado === 'nao_encontrado') {
-    return [{ nivel: 'alerta', titulo: `Não encontrei ${x.nome} no servidor`, texto: 'Fora do gerenciador: confira o nome do serviço ou do processo em servicos.json (externos).', acoes: [] }];
-  }
-  return [];
-}
-
-// Tudo o que vai para "Precisa de atenção" (e para o título da aba), erros primeiro.
-function todosProblemas() {
-  const lista = problemasGerais().concat(problemasBoot(), estado.servicos.flatMap(problemasDoSistema),
-    (estado.externos || []).flatMap(problemasExterno));
-  return lista.sort((a, b) => (a.nivel === 'erro' ? 0 : 1) - (b.nivel === 'erro' ? 0 : 1));
-}
-
 const nivelMax = (lista) => (lista.some((p) => p.nivel === 'erro') ? 'erro' : lista.length ? 'alerta' : 'ok');
 const temAtualizacao = (s) => (versaoDe(s).atras || 0) > 0;
 const reposComAtualizacao = () => Object.entries(estado.repos).filter(([, r]) => r.versao && r.versao.atras > 0);
 
 // ---------- carregamento ----------
+// Sem conexão (2 leituras seguidas falharam) ou com o monitor parado, a tela inteira avisa e fica cinza:
+// nada de "No ar" verde com dados velhos.
+const MONITOR_VELHO_S = 60;
 let pedidoEstado = 0;
+let falhasSeguidas = 0;
+let semConexaoDesde = null;
+let erroConexao = '';
+
+function semConexao() { return falhasSeguidas >= 2 || (!estado && falhasSeguidas > 0); }
+function monitorParado() {
+  if (!estado || !estado.atualizado || !estado.agora) return false;
+  return (data(estado.agora) - data(estado.atualizado)) / 1000 > MONITOR_VELHO_S;
+}
+
+function desenharConexao() {
+  const caixa = $('#conexao');
+  const fora = semConexao();
+  const velho = !fora && monitorParado();
+  document.body.classList.toggle('desatualizado', fora || velho);
+  caixa.hidden = !fora && !velho;
+  if (fora) {
+    const dados = estado && estado.atualizado ? ` Os dados abaixo são de ${dataHora(estado.atualizado)} e podem estar desatualizados.` : '';
+    caixa.innerHTML = `<strong>Sem conexão com o painel desde ${esc(hora(semConexaoDesde))}.</strong>${esc(dados)}
+      <span class="suave">Tentando de novo a cada 5 s. ${esc(erroConexao)}</span>`;
+  } else if (velho) {
+    caixa.innerHTML = `<strong>O monitor do painel parou de coletar.</strong> Os dados são de ${esc(dataHora(estado.atualizado))}.
+      <span class="suave">Se continuar, use "Reiniciar painel" no menu.</span>`;
+  }
+  if (estado) desenharTitulo();
+  else document.title = fora ? `(sem conexão) ${TITULO_BASE}` : TITULO_BASE;
+}
+
+// Os filtros da Visão geral ficam presos logo abaixo do aviso de conexão, que muda de altura (painel-visao.css).
+new ResizeObserver(() => document.body.style.setProperty('--conexao-h', `${$('#conexao').offsetHeight}px`)).observe($('#conexao'));
+
 async function carregarEstado() {
   const meu = ++pedidoEstado;
   try {
-    const novo = await api('/api/estado');
+    const novo = await api('/api/estado', { timeout: 30000 });
     // Numa máquina lenta uma resposta antiga pode chegar depois da nova: não desenhar estado velho.
     if (meu !== pedidoEstado) return;
     estado = novo;
+    falhasSeguidas = 0;
+    semConexaoDesde = null;
     desenharTopo();
     desenharBotaoVerificar();
-    desenharResumo();
+    desenharNumeros();
     desenharAtencao();
     desenharTitulo();
     desenharGrupos();
     if (detalheId) desenharDetalhe();
+    desenharConexao();
   } catch (e) {
-    if (meu === pedidoEstado) $('#atualizado').textContent = `Falha ao atualizar: ${e.message}`;
+    if (meu !== pedidoEstado) return;
+    falhasSeguidas += 1;
+    semConexaoDesde = semConexaoDesde || new Date();
+    erroConexao = e.message;
+    $('#atualizado').textContent = `Sem resposta do painel desde ${hora(semConexaoDesde)}${estado && estado.atualizado ? ` · mostrando dados de ${dataHora(estado.atualizado)}` : ''}`;
+    desenharConexao();
   }
 }
 
@@ -483,33 +560,91 @@ function criarGrafico(rotulo, formato, classe = '') {
   return { el, desenhar, limpar, info: () => info };
 }
 
-// ---------- topo ----------
-// Medidores só com o "agora" (valor + barra); o histórico abre na gaveta "Uso do servidor".
-const MEDIDORES = [['cpu', 'CPU', true], ['ram', 'Memória', true], ['disco', 'Disco', false]];
+// ---------- números da Visão geral ----------
+// Um cartão com sete células, montado uma vez e atualizado no lugar: o foco do teclado não se perde a cada 5 s.
+// `uso` abre o histórico na gaveta "Uso do servidor"; `barra` mostra a porcentagem como barra fina.
+const NUMEROS = [
+  { chave: 'sistemas', rotulo: 'Sistemas no ar', ponto: true, dica: 'Filtrar a lista' },
+  { chave: 'atualizacoes', rotulo: 'Atualizações', dica: 'Mostrar os sistemas com atualização' },
+  { chave: 'tarefas', rotulo: 'Tarefas', dica: 'Abrir a aba Tarefas' },
+  { chave: 'usuarios', rotulo: 'Usuários ativos', dica: 'Ver quem está usando agora' },
+  { chave: 'cpu', rotulo: 'CPU', uso: true, barra: true, dica: 'Ver o histórico' },
+  { chave: 'ram', rotulo: 'Memória', uso: true, barra: true, dica: 'Ver o histórico' },
+  { chave: 'disco', rotulo: 'Disco', barra: true },
+];
 
-function montarMedidores() {
-  $('#medidores').innerHTML = MEDIDORES.map(([chave, rotulo, hist]) => {
-    const tag = hist ? 'button' : 'div';
-    const attrs = hist ? ` type="button" data-abrir-uso="${chave}" title="Ver o histórico de ${rotulo === 'CPU' ? 'CPU' : 'memória'}"` : '';
-    return `<${tag} class="medidor${hist ? ' clicavel' : ''}" data-medidor="${chave}"${attrs}>
-      <span class="medidor-rotulo"><span>${rotulo}</span>${hist ? '<span class="medidor-ver">histórico ›</span>' : ''}</span>
-      <span class="medidor-valor">—</span>
-      <span class="barra" role="progressbar" aria-label="${rotulo}" aria-valuemin="0" aria-valuemax="100"><span></span></span>
-      <span class="medidor-detalhe">coletando…</span></${tag}>`;
+function montarNumeros() {
+  // Disco não tem histórico, e o perfil leitura vê só o número de usuários: não são botões.
+  const leitura = document.body.classList.contains('perfil-leitura');
+  $('#vg-numeros').innerHTML = NUMEROS.map((n) => {
+    const botao = n.dica && !(n.chave === 'usuarios' && leitura);
+    const tag = botao ? 'button' : 'div';
+    const attrs = !botao ? '' : ` type="button" ${n.uso ? 'data-abrir-uso' : 'data-ir-numero'}="${n.chave}"`;
+    return `<${tag} class="vg-numero" data-numero="${n.chave}"${attrs}>
+      <span class="vg-numero-rotulo">${n.rotulo}</span>
+      <span class="vg-numero-linha">${n.ponto ? '<span class="ponto"></span>' : ''}<span class="vg-numero-valor">—</span><span class="vg-numero-detalhe"></span></span>
+      ${n.barra ? '<span class="vg-numero-barra" aria-hidden="true"><span></span></span>' : ''}</${tag}>`;
   }).join('');
 }
 
-// Atualiza no lugar (sem recriar): o foco do teclado não se perde a cada 5 s.
-function medidor(chave, valor, detalhe, nivel) {
-  const m = $(`[data-medidor="${chave}"]`);
-  const p = Math.min(100, Math.max(0, valor || 0));
-  m.querySelector('.medidor-valor').textContent = valor == null ? '—' : `${numero(p)}%`;
-  const barra = m.querySelector('.barra');
-  barra.className = `barra ${nivel}`;
-  barra.setAttribute('aria-valuenow', Math.round(p));
+// detalhe = o texto curto da célula; completo = a frase inteira, no title e no nome acessível.
+function numeroVg(chave, { valor, detalhe = '', completo = detalhe, nivel = '', pct: p = null }) {
+  const n = NUMEROS.find((x) => x.chave === chave);
+  const el = $(`[data-numero="${chave}"]`);
+  el.className = `vg-numero${nivel ? ` nivel-${nivel}` : ''}`;
+  el.querySelector('.vg-numero-valor').textContent = valor;
+  el.querySelector('.vg-numero-detalhe').textContent = detalhe;
+  if (n.ponto) el.querySelector('.ponto').className = `ponto ${nivel || 'ok'}`;
   // A CSP (default-src 'self') bloqueia style="" inline no HTML; el.style via JS é permitido.
-  barra.firstElementChild.style.width = `${Math.max(2, p)}%`;
-  m.querySelector('.medidor-detalhe').textContent = detalhe;
+  if (n.barra) el.querySelector('.vg-numero-barra > span').style.width = p == null ? '0' : `${Math.max(2, Math.min(100, p))}%`;
+  const texto = `${n.rotulo}: ${valor}${completo ? `. ${completo}` : ''}`;
+  const botao = el.tagName === 'BUTTON';
+  el.title = botao ? `${texto}. ${n.dica}.` : texto;
+  if (botao) el.setAttribute('aria-label', texto);
+}
+
+function desenharNumeros() {
+  const inst = estado.servicos.filter(instalado);
+  const ok = inst.filter(noAr).length;
+  const fora = inst.length - ok;
+  if (inst.length || estado.atualizado) {
+    numeroVg('sistemas', { valor: ok, detalhe: `de ${inst.length}${fora ? ` · ${fora} fora` : ''}`, nivel: fora ? 'erro' : '',
+      completo: `de ${inst.length} instalados, ${fora ? `${fora} fora do ar ou com erro` : 'todos respondendo'}` });
+  }
+  const repos = reposComAtualizacao().map(([n]) => n);
+  numeroVg('atualizacoes', { valor: repos.length, detalhe: repos.join(', ') || 'nenhuma',
+    completo: repos.length ? `${plural(repos.length, 'repositório', 'repositórios')} (${repos.join(', ')}), ${
+      plural(estado.servicos.filter(temAtualizacao).length, 'sistema', 'sistemas')}` : 'Tudo na última versão' });
+  const ativas = estado.tarefas_ativas || [];
+  numeroVg('tarefas', { valor: ativas.length, detalhe: ativas.length ? ativas[0].titulo : 'nenhuma agora' });
+  const ua = estado.usuarios_ativos || { pessoas: 0, sistemas_com_uso: 0 };
+  numeroVg('usuarios', { valor: ua.pessoas, detalhe: ua.pessoas ? `em ${plural(ua.sistemas_com_uso, 'sistema', 'sistemas')}` : 'ninguém agora' });
+  const nUa = $('#n-usuarios');
+  nUa.textContent = ua.pessoas;
+  nUa.hidden = !ua.pessoas;
+
+  const m = estado.maquina || {};
+  if (!m.nome) return;
+  const uso = (v) => (v == null ? '—' : `${numero(Math.min(100, Math.max(0, v)))}%`);
+  const ramUsada = m.ram_total_gb ? (m.ram / 100) * m.ram_total_gb : null;
+  const semDisco = m.disco_livre_gb == null;
+  const discoPct = m.disco_total_gb && !semDisco ? 100 - (m.disco_livre_gb / m.disco_total_gb) * 100 : null;
+  const livres = semDisco ? 'sem leitura' : `${numero(m.disco_livre_gb, 1)} GB livres`;
+  numeroVg('cpu', { valor: uso(m.cpu), completo: 'Uso do processador agora', pct: m.cpu, nivel: m.cpu >= 90 ? 'erro' : m.cpu >= 70 ? 'alerta' : '' });
+  numeroVg('ram', { valor: uso(m.ram), pct: m.ram, nivel: m.ram >= 90 ? 'erro' : m.ram >= 80 ? 'alerta' : '',
+    detalhe: ramUsada == null ? '' : `${numero(ramUsada, 1)} de ${numero(m.ram_total_gb)} GB` });
+  numeroVg('disco', { valor: uso(discoPct), pct: discoPct, detalhe: livres,
+    completo: `${livres}${!semDisco && m.disco_total_gb ? ` de ${numero(m.disco_total_gb)} GB` : ''}`,
+    nivel: semDisco ? '' : m.disco_livre_gb < 5 || discoPct >= 95 ? 'erro' : m.disco_livre_gb < 10 || discoPct >= 90 ? 'alerta' : '' });
+}
+
+function irNumero(chave) {
+  if (chave === 'tarefas' || chave === 'usuarios') { abrirAba(chave); return; }
+  // Sistema fora por uma tarefa em andamento (ex.: reiniciando) não é problema: filtrar por ele daria uma lista vazia.
+  const fora = estado && estado.servicos.filter(instalado).some((s) => !noAr(s) && problemasDoSistema(s).length);
+  definirFiltro(chave === 'atualizacoes' ? 'atualizacao' : fora ? 'atencao' : 'todos');
+  // Tela baixa ou celular: a lista filtrada pode estar abaixo da dobra.
+  if ($('#grupos').getBoundingClientRect().top > innerHeight * 0.6) $('.vg-filtros').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 // ---------- gaveta "Uso do servidor" (histórico de CPU/memória da máquina) ----------
@@ -519,6 +654,7 @@ const HORAS_MAQUINA = [1, 6, 24, 168];
 let horasMaquina = HORAS_MAQUINA.includes(Number(lembrar('uso-maquina-horas', '24'))) ? Number(lembrar('uso-maquina-horas', '24')) : 24;
 let histMaquina = null; // { horas, dados }
 let usoMaquinaAberto = false;
+let origemUso = null; // a célula (CPU ou Memória) que abriu a gaveta: o foco volta para ela
 const seriesMaquina = $('#uso-maquina-series');
 seriesMaquina.innerHTML = [['cpu', 'CPU'], ['ram', 'Memória']].map(([k, rotulo]) =>
   `<div class="uso-serie" data-serie="${k}"><div class="uso-rotulo"><span>${rotulo}</span><span class="uso-stats" data-stats="${k}"></span></div><div data-grafico="${k}"></div></div>`).join('');
@@ -542,7 +678,7 @@ function statsMaquina(chave, r) {
 }
 
 function desenharUsoMaquina() {
-  $$('[data-horas-maquina]').forEach((b) => b.classList.toggle('ativo', Number(b.dataset.horasMaquina) === horasMaquina));
+  $$('[data-horas-maquina]').forEach((b) => marcar(b, Number(b.dataset.horasMaquina) === horasMaquina));
   if (!histMaquina) { $('#uso-maquina-cobertura').textContent = 'carregando…'; return; }
   const { dados, horas } = histMaquina;
   const rc = graficoCpuMaquina.desenhar(dados, { idx: 1, max: { minimo: 25 }, horas });
@@ -569,6 +705,7 @@ async function carregarHistMaquina() {
 function abrirUsoMaquina(chave) {
   if (detalheId) fecharDetalhe();
   usoMaquinaAberto = true;
+  origemUso = $(`[data-abrir-uso="${chave}"]`);
   // O gráfico clicado vem primeiro.
   seriesMaquina.prepend(seriesMaquina.querySelector(`[data-serie="${chave}"]`));
   const m = estado && estado.maquina;
@@ -585,8 +722,7 @@ function fecharUsoMaquina() {
   usoMaquinaAberto = false;
   $('#uso-maquina').hidden = true;
   $('#fundo-gaveta').hidden = true;
-  const volta = $('[data-abrir-uso]');
-  if (volta) volta.focus({ preventScroll: true });
+  if (origemUso) origemUso.focus({ preventScroll: true });
 }
 
 function trocarHorasMaquina(horas) {
@@ -645,28 +781,26 @@ function desenharBoot() {
 function desenharTopo() {
   const m = estado.maquina || {};
   $('#servidor-nome').textContent = m.nome ? `${m.nome} · ${location.hostname} · ligado há ${desde(m.boot)}` : 'coletando…';
-  if (m.nome) {
-    const discoPct = m.disco_total_gb && m.disco_livre_gb != null ? 100 - (m.disco_livre_gb / m.disco_total_gb) * 100 : null;
-    const ramUsada = m.ram_total_gb ? (m.ram / 100) * m.ram_total_gb : null;
-    medidor('cpu', m.cpu, 'uso do processador agora', m.cpu >= 90 ? 'erro' : m.cpu >= 70 ? 'alerta' : '');
-    medidor('ram', m.ram, ramUsada != null ? `${numero(ramUsada, 1)} de ${numero(m.ram_total_gb)} GB em uso` : '', m.ram >= 90 ? 'erro' : m.ram >= 80 ? 'alerta' : '');
-    medidor('disco', discoPct, m.disco_livre_gb == null ? 'sem leitura do disco'
-      : `${numero(m.disco_livre_gb, 1)} GB livres${m.disco_total_gb ? ` de ${numero(m.disco_total_gb)} GB` : ''}`, m.disco_livre_gb == null ? '' : m.disco_livre_gb < 5 ? 'erro' : m.disco_livre_gb < 10 ? 'alerta' : '');
-  }
   desenharBoot();
   // Chip discreto: o alerta (com a cor) é o item em "Precisa de atenção".
   const t = estado.token;
   const tok = $('#token');
   tok.hidden = !(!t.configurado || (t.dias !== null && t.dias <= 30));
-  tok.textContent = !t.configurado ? 'Sem token do GitHub' : t.dias < 0 ? 'Token GitHub vencido' : `Token GitHub: ${t.dias} dia(s)`;
+  tok.textContent = !t.configurado ? 'Sem token do GitHub' : t.dias < 0 ? 'Token GitHub vencido' : `Token GitHub: ${plural(t.dias, 'dia', 'dias')}`;
   tok.className = 'selo';
   $('#btn-reiniciar-painel').hidden = !estado.painel_servico;
 
+  // Alertas ativos são problemas: âmbar (regra das cores no painel.css, "resumo").
+  $('#n-operacao').className = 'contador alerta';
   $('#n-operacao').hidden = !estado.alertas_ativos;
   $('#n-operacao').textContent = estado.alertas_ativos || '';
   const ativas = estado.tarefas_ativas || [];
   $('#n-tarefas').hidden = !ativas.length;
   $('#n-tarefas').textContent = ativas.length;
+  // Contador da aba Comandos também fora dela (a aba só lê as execuções com ela aberta).
+  const comandos = ativas.filter((t) => t.tipo === 'comando' || t.tipo === 'terminal').length;
+  $('#n-comandos').hidden = !comandos;
+  $('#n-comandos').textContent = comandos || '';
   const faixa = $('#faixa-tarefa');
   const rodando = ativas.find((t) => t.status === 'rodando') || ativas[0];
   faixa.hidden = !rodando;
@@ -675,58 +809,107 @@ function desenharTopo() {
     trocarHtml(faixa, `<span class="ponto info pulsando"></span>
       <span><strong>${rodando.status === 'rodando' ? 'Executando' : 'Na fila'}:</strong> ${esc(rodando.titulo)}
       ${rodando.inicio ? `<span class="suave">· há ${desde(rodando.inicio)}</span>` : ''}
-      ${fila > 0 ? `<span class="suave">· mais ${fila} tarefa(s)</span>` : ''}</span>
+      ${fila > 0 ? `<span class="suave">· mais ${plural(fila, 'tarefa', 'tarefas')}</span>` : ''}</span>
       <button class="btn pequeno" data-ver-tarefa="${esc(rodando.id)}">Ver saída</button>`);
   }
   $('#atualizado').textContent = estado.atualizado ? `Dados de ${dataHora(estado.atualizado)} · atualiza sozinho a cada 5 s` : '';
 }
 
-// ---------- resumo ----------
-function desenharResumo() {
-  const inst = estado.servicos.filter(instalado);
-  const noArLista = inst.filter(noAr);
-  const fora = inst.length - noArLista.length;
-  const probs = todosProblemas();
-  const atual = reposComAtualizacao();
-  const ativas = estado.tarefas_ativas || [];
-  const ua = estado.usuarios_ativos || { pessoas: 0, sistemas_com_uso: 0 };
-  const nUa = $('#n-usuarios');
-  nUa.textContent = ua.pessoas;
-  nUa.hidden = !ua.pessoas;
-  const card = (nivel, rotulo, valor, detalhe, alvo) =>
-    `<button class="resumo-item ${nivel}" data-resumo="${alvo}"><span class="resumo-rotulo">${rotulo}</span>
-      <span class="resumo-valor">${valor}</span><span class="resumo-detalhe">${detalhe}</span></button>`;
-  $('#resumo').innerHTML = [
-    card(fora ? 'erro' : 'ok', 'Sistemas no ar', `${noArLista.length}<small> de ${inst.length}</small>`,
-      fora ? `${fora} fora do ar ou com erro` : 'todos respondendo', 'todos'),
-    card(nivelMax(probs), 'Precisam de atenção', probs.length, probs.length ? esc(probs[0].titulo) : 'nada pendente', 'atencao'),
-    card(atual.length ? 'info' : 'ok', 'Atualizações no GitHub', atual.length,
-      atual.length ? esc(atual.map(([n]) => n).join(', ')) : 'tudo na última versão', 'atualizacao'),
-    card(ativas.length ? 'info' : '', 'Tarefas em andamento', ativas.length,
-      ativas.length ? esc(ativas[0].titulo) : 'nenhuma agora', 'tarefas'),
-    card(ua.pessoas ? 'info' : '', 'Usuários ativos agora', ua.pessoas,
-      ua.pessoas ? `em ${ua.sistemas_com_uso} sistema${ua.sistemas_com_uso === 1 ? '' : 's'}` : 'ninguém usando agora', 'usuarios'),
-  ].join('');
-}
-
 // ---------- atenção ----------
 function botaoAcao(a) {
   const attrs = (a.repo ? `data-repo="${esc(a.repo)}"` : `data-id="${esc(a.id)}"`) + (a.log ? ` data-log="${esc(a.log)}"` : '')
-    + (a.logs ? ' data-logs="1"' : '');
+    + (a.logs ? ' data-logs="1"' : '') + (a.foco ? ` data-foco="${esc(a.foco)}"` : '');
   return `<button class="btn pequeno ${a.classe || ''}" data-acao="${a.acao}" ${attrs}>${esc(a.rotulo)}</button>`;
+}
+
+// Aberto ou recolhido fica no navegador (primeira visita: aberto). Recolher não resolve nada: o bloco só some sem itens.
+let atencaoAberta = lembrar('atencao-aberta', '1') === '1';
+
+// Itens que a pessoa já tinha visto ao recolher: { chave: [nivel, quantidade] } (a quantidade só muda no item da aba SQL).
+let atencaoVistos = {};
+function lerVistos() {
+  try {
+    const v = JSON.parse(lembrar('atencao-vistos', JSON.stringify(atencaoVistos)));
+    if (v && typeof v === 'object' && !Array.isArray(v)) atencaoVistos = v;
+  } catch (e) { /* conteúdo estragado: vale o que está na memória */ }
+  return atencaoVistos;
+}
+function gravarVistos(v) {
+  atencaoVistos = v;
+  guardar('atencao-vistos', JSON.stringify(v));
+}
+const marcaVisto = (p) => [p.nivel, p.n || 1];
+
+// Sumiu de verdade ou só ainda não carregou? A aba SQL chega ~3 s depois da página, e o que depende das versões
+// (git) volta aos poucos quando o painel reinicia.
+function aindaNaoCarregou(chave) {
+  if (chave === 'sql') return typeof sql === 'undefined' || !sql;
+  if (chave === 'busca' || chave.startsWith('alterado:')) return Object.values(estado.repos).some((r) => !r.versao);
+  return false;
+}
+
+// Vistos que continuam valendo com a lista de agora. Quem melhorou (erro que virou alerta) fica com o nível novo:
+// se piorar de novo, conta como novidade.
+function vistosAtuais(probs, vistos) {
+  const r = {};
+  Object.entries(vistos).forEach(([chave, v]) => {
+    const p = probs.find((x) => x.chave === chave);
+    if (p) r[chave] = novidade(p, vistos) ? v : marcaVisto(p);
+    else if (aindaNaoCarregou(chave)) r[chave] = v;
+  });
+  return r;
+}
+function novidade(p, vistos) {
+  const v = Object.hasOwn(vistos, p.chave) ? vistos[p.chave] : null;
+  return !v || (p.nivel === 'erro' && v[0] !== 'erro') || (p.n || 1) > v[1];
+}
+
+// Dados velhos ou ainda sem coleta não dizem o que é novo nem o que sumiu.
+const atencaoConfiavel = () => !!estado.atualizado && !semConexao() && !monitorParado();
+
+// Com o bloco recolhido: erro novo abre sozinho (e é anunciado); alerta novo só aparece no selo "N novos".
+function conferirNovidades(probs) {
+  if (atencaoAberta || !atencaoConfiavel()) return;
+  const vistos = lerVistos();
+  const erros = probs.filter((p) => p.nivel === 'erro' && novidade(p, vistos));
+  if (erros.length) {
+    atencaoAberta = true;
+    guardar('atencao-aberta', '1');
+    $('#atencao-fala').textContent = `Precisa de atenção: ${erros.map((p) => p.titulo).join('; ')}`;
+    return;
+  }
+  const atuais = vistosAtuais(probs, vistos);
+  if (JSON.stringify(atuais) !== JSON.stringify(vistos)) gravarVistos(atuais);
+}
+
+function alternarAtencao() {
+  atencaoAberta = !atencaoAberta;
+  guardar('atencao-aberta', atencaoAberta ? '1' : '0');
+  if (!atencaoAberta) {
+    const probs = todosProblemas();
+    gravarVistos({ ...vistosAtuais(probs, lerVistos()), ...Object.fromEntries(probs.map((p) => [p.chave, marcaVisto(p)])) });
+    $('#atencao-fala').textContent = '';
+  }
+  desenharAtencao();
 }
 
 function desenharAtencao() {
   const probs = todosProblemas();
+  conferirNovidades(probs);
   const box = $('#atencao');
   box.hidden = !probs.length;
   if (!probs.length) return;
-  trocarHtml(box, `<div class="cartao-topo"><h2><span class="ponto ${nivelMax(probs)}"></span> Precisa de atenção</h2>
-      <span class="suave">${probs.length} item(ns)</span></div>
-    <ul class="atencao-lista">${probs.map((p) => `<li>
+  const novos = atencaoAberta || !atencaoConfiavel() ? 0 : probs.filter((p) => novidade(p, atencaoVistos)).length;
+  $('#atencao-topo').setAttribute('aria-expanded', String(atencaoAberta));
+  trocarHtml($('#atencao-resumo'), `<span class="ponto ${nivelMax(probs)}"></span><strong>Precisa de atenção</strong>
+    <span class="vg-atencao-total">${probs.length}<span class="vg-so-leitor"> ${probs.length === 1 ? 'item' : 'itens'}</span></span>
+    ${novos ? `<span class="selo alerta">${plural(novos, 'novo', 'novos')}</span>` : ''}
+    ${atencaoAberta ? '' : `<span class="vg-atencao-previa">${esc(probs[0].titulo)}${probs.length > 1 ? ` · e mais ${probs.length - 1}` : ''}</span>`}`);
+  $('#atencao-lista').hidden = !atencaoAberta;
+  trocarHtml($('#atencao-lista'), probs.map((p) => `<li>
       <span class="ponto ${p.nivel}"></span>
-      <div class="atencao-texto"><strong>${esc(p.titulo)}</strong><span class="suave">${esc(p.texto)}</span></div>
-      <div class="atencao-acoes">${(p.acoes || []).map(botaoAcao).join('')}</div></li>`).join('')}</ul>`);
+      <div class="vg-atencao-texto"><strong>${esc(p.titulo)}</strong> <span class="suave">${esc(p.texto)}</span></div>
+      <div class="vg-atencao-acoes">${(p.acoes || []).map(botaoAcao).join('')}</div></li>`).join(''));
 }
 
 // ---------- título da aba e favicon ----------
@@ -739,7 +922,8 @@ const ICONE_ERRO = ICONE_BASE ? ICONE_BASE.replace(/logo-32\.png$/, 'logo-32-err
 function desenharTitulo() {
   const probs = todosProblemas();
   const erro = nivelMax(probs) === 'erro';
-  document.title = probs.length ? `${erro ? '⚠ ' : ''}(${probs.length}) ${TITULO_BASE}` : TITULO_BASE;
+  const prefixo = semConexao() ? '(sem conexão) ' : monitorParado() ? '(dados parados) ' : '';
+  document.title = prefixo + (probs.length ? `${erro ? '⚠ ' : ''}(${probs.length}) ${TITULO_BASE}` : TITULO_BASE);
   const icone = erro ? ICONE_ERRO : ICONE_BASE;
   if (iconeLink && iconeLink.getAttribute('href') !== icone) iconeLink.setAttribute('href', icone);
 }
@@ -776,12 +960,15 @@ function celulaVersao(s) {
   const v = versaoDe(s);
   if (!v.existe) return `<span class="suave">${v.existe === false ? 'sem clone' : 'verificando…'}</span>`;
   const h = (estado.repos[s.repo] || {}).homologacao;
-  if (h) return `<span class="selo info" title="${esc(h.assunto || '')}">em teste: ${esc(h.curto)}</span> ${seloCi(ciDe(s.repo, 'remoto'))}`;
-  if (v.atras) return `<button class="selo info" data-acao="atualizar" data-repo="${esc(s.repo)}" title="Ver o que mudou e atualizar">⬆ ${v.atras} atualização(ões)</button> ${seloCi(ciDe(s.repo, 'remoto'))}`;
+  // Na lista, o CI só aparece quando diz algo (falhou ou rodando); "testes passaram" fica na gaveta.
+  const ciLista = (c) => (c && c.estado !== 'sucesso' ? seloCi(c) : '');
+  const remoto = () => ciLista(ciDe(s.repo, 'remoto'));
+  if (h) return `<span class="selo info" title="${esc(h.assunto || '')}">em teste: ${esc(h.curto)}</span> ${remoto()}`;
+  if (v.atras) return `<button class="selo info" data-acao="atualizar" data-repo="${esc(s.repo)}" title="Ver o que mudou e atualizar">⬆ ${plural(v.atras, 'atualização', 'atualizações')}</button> ${remoto()}`;
   if (v.alterado) return '<span class="selo alerta">alterado no servidor</span>';
-  if (v.frente) return `<span class="selo alerta">${v.frente} commit(s) só aqui</span>`;
+  if (v.frente) return `<span class="selo alerta">${plural(v.frente, 'commit', 'commits')} só aqui</span>`;
   if (v.erro) return '<span class="selo erro">erro no git</span>';
-  return `<span class="selo ok" title="${esc(v.assunto)}">✓ atualizado</span> <code>${esc(v.curto)}</code> ${seloCi(ciDe(s.repo, 'local'))}`;
+  return `<code title="Na última versão: ${esc(v.assunto)}">${esc(v.curto)}</code><span class="vg-so-leitor">, na última versão</span> ${ciLista(ciDe(s.repo, 'local'))}`;
 }
 
 // Quantas pessoas usam o sistema agora (sessoes.py); clicar abre a aba Usuários ativos.
@@ -791,34 +978,40 @@ function seloUsuarios(id) {
   return `<button class="selo usuarios" data-ver-usuarios="${esc(id)}" title="Ver quem está usando agora">● ${n} ${n === 1 ? 'usuário' : 'usuários'}</button>`;
 }
 
+const SETA_DIREITA = '<svg class="vg-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+const nivelLinha = (sit) => (sit.nivel === 'erro' || sit.nivel === 'alerta' ? ` nivel-${sit.nivel}` : '');
+const estadoLinha = (sit) => `<div class="vg-sis-estado" title="${esc(sit.texto + (sit.detalhe ? ` · ${sit.detalhe}` : ''))}"><span class="estado-txt ${sit.nivel}">${esc(sit.texto)}</span>${
+  sit.detalhe ? `<span class="suave"> · ${esc(sit.detalhe)}</span>` : ''}</div>`;
+const recursosLinha = (st) => (st.estado === 'running' && st.ram_mb != null
+  ? `<span title="CPU · memória">${numero(st.cpu, 1)}% · ${memoria(st.ram_mb)}</span>` : '');
+
 function linhaSistema(s) {
   const st = s.status || {};
   const sit = situacao(s);
   const ocupado = !!s.tarefa;
   let rapida = '';
+  // aria-label com o nome do sistema: 20 botões "Reiniciar" iguais não dizem nada a quem usa leitor de tela.
+  const nome = esc(s.nome);
   if (ocupado) rapida = '<button class="btn pequeno" disabled>Em andamento…</button>';
   else if (s.painel) rapida = '';
-  else if (st.estado === 'stopped') rapida = `<button class="btn pequeno primario" data-acao="iniciar" data-id="${esc(s.id)}">Iniciar</button>`;
-  else if (st.estado === 'running') rapida = `<button class="btn pequeno" data-acao="reiniciar" data-id="${esc(s.id)}">Reiniciar</button>`;
+  else if (st.estado === 'stopped') rapida = `<button class="btn pequeno primario" data-acao="iniciar" data-id="${esc(s.id)}" aria-label="Iniciar ${nome}">Iniciar</button>`;
+  else if (st.estado === 'running') rapida = `<button class="btn pequeno" data-acao="reiniciar" data-id="${esc(s.id)}" aria-label="Reiniciar ${nome}">Reiniciar</button>`;
   const porta = st.porta
     ? `<a href="${esc(urlSistema(s.id, st.porta))}" target="_blank" rel="noopener" title="Abrir o sistema">:${esc(st.porta)} ↗</a>`
     : `<span class="suave">${s.porta || s.porta_teste ? '—' : 'sem porta'}</span>`;
-  const recursos = st.estado === 'running' && st.ram_mb != null
-    ? `<strong>${numero(st.cpu, 1)}%</strong> CPU · <strong>${memoria(st.ram_mb)}</strong>` : '';
   const tags = [
-    s.critico ? '<span class="selo alerta">crítico</span>' : '',
     st.modo === 'teste' ? '<span class="selo info">teste</span>' : '',
     s.painel ? '<span class="selo info">este painel</span>' : '',
     seloUsuarios(s.id),
   ].join('');
-  return `<div class="sis ${s.id === detalheId ? 'selecionado' : ''}" data-sis="${esc(s.id)}">
+  return `<div class="vg-sis${nivelLinha(sit)}${s.id === detalheId ? ' selecionado' : ''}" data-sis="${esc(s.id)}" tabindex="0">
     <span class="ponto ${sit.nivel}${sit.pulsando ? ' pulsando' : ''}"></span>
-    <div class="sis-nome"><strong>${esc(s.nome)}</strong><span class="sis-sub">${esc(s.id)} ${tags}</span></div>
-    <div class="sis-estado"><span class="estado-txt ${sit.nivel}">${esc(sit.texto)}</span><span class="suave">${esc(sit.detalhe)}</span></div>
-    <div class="sis-porta">${porta}</div>
-    <div class="sis-recursos">${recursos}</div>
-    <div class="sis-versao">${celulaVersao(s)}</div>
-    <div class="sis-acoes">${rapida}<button class="btn pequeno fantasma" data-acao="detalhes" data-id="${esc(s.id)}">Detalhes</button></div>
+    <div class="vg-sis-nome"><strong title="${nome}">${nome}</strong>${tags}</div>
+    ${estadoLinha(sit)}
+    <div class="vg-sis-porta">${porta}</div>
+    <div class="vg-sis-recursos">${recursosLinha(st)}</div>
+    <div class="vg-sis-versao">${celulaVersao(s)}</div>
+    <div class="vg-sis-acoes">${rapida}<button class="vg-ir" data-acao="detalhes" data-id="${esc(s.id)}" aria-label="Detalhes de ${nome}" title="Detalhes">${SETA_DIREITA}</button></div>
   </div>`;
 }
 
@@ -833,16 +1026,14 @@ function linhaExterno(x) {
   const st = x.status || {};
   const sit = situacaoExterno(x);
   const portas = (st.portas || []).map((p) => `<span class="selo ${p.ok ? 'ok' : 'erro'}" title="porta ${esc(p.porta)} ${p.ok ? 'responde' : 'fechada'}">:${esc(p.porta)}</span>`).join(' ');
-  const recursos = st.estado === 'running' && st.ram_mb != null
-    ? `<strong>${numero(st.cpu, 1)}%</strong> CPU · <strong>${memoria(st.ram_mb)}</strong>` : '';
-  return `<div class="sis externo">
+  return `<div class="vg-sis externo${nivelLinha(sit)}">
     <span class="ponto ${sit.nivel}"></span>
-    <div class="sis-nome"><strong>${esc(x.nome)}</strong><span class="sis-sub"><span class="selo">fora do gerenciador</span>${x.observacao ? ` ${esc(x.observacao)}` : ''}</span></div>
-    <div class="sis-estado"><span class="estado-txt ${sit.nivel}">${esc(sit.texto)}</span><span class="suave">${esc(sit.detalhe)}</span></div>
-    <div class="sis-porta sis-portas">${portas || '<span class="suave">—</span>'}</div>
-    <div class="sis-recursos">${recursos}</div>
-    <div class="sis-versao"></div>
-    <div class="sis-acoes"></div>
+    <div class="vg-sis-nome"><strong title="${esc(x.observacao || x.nome)}">${esc(x.nome)}</strong>${x.observacao ? `<span class="suave">${esc(x.observacao)}</span>` : ''}</div>
+    ${estadoLinha(sit)}
+    <div class="vg-sis-porta">${portas || '<span class="suave">—</span>'}</div>
+    <div class="vg-sis-recursos">${recursosLinha(st)}</div>
+    <div class="vg-sis-versao"></div>
+    <div class="vg-sis-acoes"></div>
   </div>`;
 }
 
@@ -864,28 +1055,44 @@ function desenharGrupos() {
   $$('.chip[data-filtro]').forEach((c) => {
     const rotulo = c.textContent.replace(/\s*\d+$/, '');
     c.innerHTML = `${esc(rotulo)} <span class="n">${contagem[c.dataset.filtro]}</span>`;
-    c.classList.toggle('ativo', c.dataset.filtro === filtro);
+    marcar(c, c.dataset.filtro === filtro);
   });
   trocarHtml($('#grupos'), grupos.length
-    ? grupos.map(([titulo, sub, lista, linha]) => `<div class="grupo">
-        <div class="grupo-titulo"><h2>${titulo}</h2><span>${sub ? sub + ' · ' : ''}${lista.length}</span></div>
-        <div class="cartao lista-sis">${lista.map(linha).join('')}</div></div>`).join('')
+    ? grupos.map(([titulo, sub, lista, linha]) => `<div>
+        <div class="vg-grupo-titulo"><h2>${titulo}</h2><span>${sub ? sub + ' · ' : ''}${lista.length}</span></div>
+        <div class="cartao vg-lista">${lista.map(linha).join('')}</div></div>`).join('')
     : `<div class="cartao vazio">${filtro === 'atencao' ? '✓ Nenhum sistema precisa de atenção.' : filtro === 'atualizacao' ? '✓ Todos os sistemas estão na última versão.' : 'Nenhum sistema encontrado.'}</div>`);
 }
 
 // ---------- gaveta de detalhes ----------
+// Com a gaveta aberta, o que fica atrás dela sai do Tab e do leitor de tela (inert); os <dialog> abertos por
+// cima dela (confirmações, usuários) ficam fora desta lista.
+const FUNDO_DA_GAVETA = ['header.topo', '#lateral', '#conteudo', '#campo'];
+let origemDetalhe = null; // quem abriu a gaveta: o foco volta para ele ao fechar
+const fundoInerte = (sim) => FUNDO_DA_GAVETA.forEach((sel) => { const el = $(sel); if (el) el.inert = sim; });
+
 function abrirDetalhe(id, log = null, focoLogs = false) {
   fecharUsoMaquina();
+  const fechada = $('#detalhe').hidden;
   const outro = id !== detalheId;
+  if (fechada) origemDetalhe = document.activeElement;
   detalheId = id;
   $('#detalhe').hidden = false;
   $('#fundo-gaveta').hidden = false;
+  fundoInerte(true);
   if (outro) { historicoDetalhe = null; $('#log-busca').value = ''; nivelLog(false); limparUsoDetalhe(); }
   desenharDetalhe();
+  if (!detalheId) return; // o sistema sumiu da lista: desenharDetalhe já fechou a gaveta
   desenharGrupos();
-  carregarListaLogs(log);
+  // Logs recolhidos, para as informações e as ações caberem na tela; abrem sozinhos com "Ver logs" ou
+  // quando o sistema escreveu erro novo no log.
+  const en = (servico(id).status || {}).erros_novos;
+  const erroNovo = (fechada || outro) && en && en.n > 0;
+  if (focoLogs || log || erroNovo) abrirLogs(true, log || (erroNovo ? en.arquivo : null));
+  else if (fechada || outro) abrirLogs(false);
   carregarHistoricoDetalhe();
   if (outro) carregarUsoDetalhe();
+  if (fechada) $('#detalhe').focus({ preventScroll: true });
   // "Ver logs": no celular a gaveta rola inteira e os logs ficam lá embaixo.
   if (focoLogs) $('#detalhe .gaveta-logs').scrollIntoView({ block: 'start' });
 }
@@ -913,7 +1120,7 @@ function limparUsoDetalhe() {
 }
 
 function desenharUsoDetalhe() {
-  blocoUso.querySelectorAll('[data-horas]').forEach((b) => b.classList.toggle('ativo', Number(b.dataset.horas) === horasUso));
+  blocoUso.querySelectorAll('[data-horas]').forEach((b) => marcar(b, Number(b.dataset.horas) === horasUso));
   if (!usoDetalhe) return;
   const { dados, horas } = usoDetalhe;
   const legenda = (r, f) => (r ? `média ${f(r.media)} · pico ${f(r.pico)} (${dataHora(new Date(r.quando).toISOString())})` : '');
@@ -946,12 +1153,22 @@ function celulaHttp(st, health) {
 }
 
 function fecharDetalhe() {
+  const id = detalheId;
+  const ativo = document.activeElement;
+  const voltarFoco = !ativo || ativo === document.body || $('#detalhe').contains(ativo);
   detalheId = null;
   $('#detalhe').hidden = true;
   $('#fundo-gaveta').hidden = true;
-  $('#log-arquivo').innerHTML = '';
-  mensagemLog('');
+  fundoInerte(false);
+  abrirLogs(false);
   if (estado) desenharGrupos();
+  // O foco volta para quem abriu; se ele foi redesenhado nesse meio-tempo, para a linha do sistema.
+  if (voltarFoco) {
+    const alvo = origemDetalhe && origemDetalhe.isConnected && origemDetalhe !== document.body ? origemDetalhe
+      : id && $(`[data-sis="${CSS.escape(id)}"]`);
+    if (alvo) alvo.focus();
+  }
+  origemDetalhe = null;
 }
 
 function desenharDetalhe() {
@@ -977,7 +1194,7 @@ function desenharDetalhe() {
     if (rodando) acoes.push(`<button class="btn" data-acao="reiniciar" data-id="${esc(s.id)}" ${ocupado ? 'disabled' : ''}>Reiniciar</button>`);
     if (rodando) acoes.push(`<button class="btn perigo" data-acao="parar" data-id="${esc(s.id)}" ${ocupado ? 'disabled' : ''}>Parar</button>`);
     acoes.push(`<button class="btn" data-acao="atualizar" data-repo="${esc(s.repo)}" ${ocupado || !v.existe || v.erro ? 'disabled' : ''}>
-      ${v.atras ? `Atualizar (${v.atras} nova(s))` : 'Atualizar do GitHub'}</button>`);
+      ${v.atras ? `Atualizar (${plural(v.atras, 'nova', 'novas')})` : 'Atualizar do GitHub'}</button>`);
   }
   if (s.usuarios && instalado(s)) acoes.push(`<button class="btn" data-usuarios="${esc(s.id)}">Usuários</button>`);  // painel-usuarios.js
 
@@ -998,7 +1215,7 @@ function desenharDetalhe() {
     const infoBusca = v.ultima_busca ? `Última busca no GitHub: ${dataHora(new Date(v.ultima_busca * 1000).toISOString())}` : 'Ainda não buscou no GitHub';
     versao = `<p>Em produção: <code>${esc(v.curto)}</code> ${esc(v.assunto)} <span class="suave">(${dataHora(v.data)})</span></p>`;
     if (v.atras) {
-      versao += `<div class="caixa info"><strong>${v.atras} atualização(ões) no GitHub</strong> ${seloCi(ciDe(s.repo, 'remoto'), true)}
+      versao += `<div class="caixa info"><strong>${plural(v.atras, 'atualização', 'atualizações')} no GitHub</strong> ${seloCi(ciDe(s.repo, 'remoto'), true)}
         <ul class="commits">${(v.novos || []).map((c) => `<li><code>${esc(c.curto)}</code><span>${esc(c.assunto)}</span><span class="suave">${esc(c.autor)} · ${dataHora(c.data)}</span></li>`).join('')}</ul></div>`;
     } else if (v.atras === 0 && !v.alterado) {
       versao += `<div class="caixa ok">✓ Igual ao GitHub. ${seloCi(ciDe(s.repo, 'local'), true)}</div>`;
@@ -1028,6 +1245,11 @@ function blocoHomologacao(s, repo, v, ocupado) {
   const h = repo.homologacao;
   const podeTestar = (repo.homologavel || []).includes(s.id);
   if (!h) {
+    const motivo = (repo.sem_teste || {})[s.id];
+    if (v.atras && motivo && instalado(s)) {
+      return `<div class="caixa homolog"><span><strong>Sem teste em paralelo:</strong> ${esc(s.nome)} ${esc(motivo)}.
+        Para liberar, o TI cadastra "env_teste" no servicos.json (ou "seguro_em_teste": true, se o sistema só lê).</span></div>`;
+    }
     if (!v.atras || !podeTestar || !instalado(s)) return '';
     return `<div class="caixa homolog"><span><strong>Testar antes de publicar:</strong> sobe a versão ${esc(v.remoto_curto || 'nova')} numa cópia separada,
         na porta de teste${s.porta ? ` (${esc(s.porta_teste)})` : ''}${s.critico && !s.porta ? ', com DRY_RUN (não envia nada)' : ''} e com uma cópia dos dados. A produção não é tocada.</span>
@@ -1074,17 +1296,48 @@ async function carregarHistoricoDetalhe() {
     const antes = JSON.stringify(historicoDetalhe && historicoDetalhe.tarefas);
     historicoDetalhe = { id: s.id, tarefas };
     if (JSON.stringify(tarefas) !== antes) desenharDetalhe();
+    // "Refazer ou voltar" do "Precisa de atenção": leva direto à caixa da tarefa interrompida.
+    const caixa = focoDetalhe && document.querySelector(`#detalhe .caixa.${focoDetalhe}`);
+    if (caixa) caixa.scrollIntoView({ block: 'center' });
+    focoDetalhe = null;
   } catch (e) { /* a gaveta continua com o que tinha */ }
 }
 
-// Atualização que pode ser desfeita: a última mudança de código do repositório (atualizar/voltar que
-// chegou a trocar o commit) precisa ser uma atualização, e nada pode estar rodando no repositório.
+// Tarefas que trocam o código de produção ("publicar" = atualizar para o commit testado) e as que dá para
+// refazer depois de um reinício do painel no meio (app.py: DESFAZIVEIS e REFAZIVEIS).
+const DESFAZIVEIS = ['atualizar', 'publicar'];
+const REFAZIVEIS = ['atualizar', 'publicar', 'voltar', 'homologar'];
+const podeVoltarTarefa = (t) => DESFAZIVEIS.includes(t.tipo) && t.meta && t.meta.antes && t.meta.depois
+  && t.meta.antes !== t.meta.depois && !t.meta.voltou_para && !['fila', 'rodando'].includes(t.status);
+
+// Atualização que pode ser desfeita: a última mudança de código do repositório (atualizar/publicar/voltar que
+// chegou a trocar o commit) precisa ser uma atualização ou publicação, e nada pode estar rodando no repositório.
 function atualizacaoParaVoltar(s, tarefas, ocupado) {
   const doRepo = tarefas.filter((t) => t.alvos.includes(`repo:${s.repo}`));
   if (ocupado || doRepo.some((t) => ['fila', 'rodando'].includes(t.status))) return null;
-  const ultima = doRepo.find((t) => ['atualizar', 'voltar'].includes(t.tipo) && t.meta && t.meta.depois);
+  const ultima = doRepo.find((t) => [...DESFAZIVEIS, 'voltar'].includes(t.tipo) && t.meta && t.meta.depois);
   // Se a atualização já voltou sozinha (voltou_para), o código está na versão anterior: nada a desfazer.
-  return ultima && ultima.tipo === 'atualizar' && ultima.meta.antes && !ultima.meta.voltou_para ? ultima : null;
+  return ultima && podeVoltarTarefa(ultima) ? ultima : null;
+}
+
+// Última tarefa de deploy do repositório que o reinício do painel deixou pela metade (e nada veio depois).
+function interrompidaDoRepo(repo, tarefas) {
+  const doRepo = tarefas.filter((t) => t.alvos.includes(`repo:${repo}`));
+  const ultima = doRepo[0];
+  return ultima && ultima.status === 'interrompida' && REFAZIVEIS.includes(ultima.tipo) ? ultima : null;
+}
+
+function caixaInterrompida(t, ocupado) {
+  const voltar = podeVoltarTarefa(t);
+  const onde = t.meta && t.meta.depois
+    ? `O código já estava em <code>${esc(t.meta.depois.slice(0, 7))}</code>, mas os sistemas podem não ter sido reinstalados.`
+    : 'Ela parou antes de trocar o código de produção.';
+  return `<div class="caixa alerta interrompida"><span><strong>${esc(t.titulo)}</strong> foi interrompida (o painel reiniciou no meio, ${dataHora(t.fim || t.criada)}). ${onde}</span>
+    <div class="acoes-grandes">
+      <button class="btn primario" data-refazer="${esc(t.id)}" ${ocupado ? 'disabled' : ''}>Refazer</button>
+      ${voltar ? `<button class="btn" data-voltar="${esc(t.id)}" ${ocupado ? 'disabled' : ''}>Voltar para ${esc(t.meta.antes.slice(0, 7))}</button>` : ''}
+      <button class="btn pequeno fantasma" data-ver-tarefa="${esc(t.id)}">ver saída</button>
+    </div></div>`;
 }
 
 function blocoHistorico(s, ocupado) {
@@ -1092,6 +1345,7 @@ function blocoHistorico(s, ocupado) {
   const { tarefas } = historicoDetalhe;
   if (!tarefas.length) return '<p class="suave">Nenhuma ação registrada para este sistema.</p>';
   const voltar = atualizacaoParaVoltar(s, tarefas, ocupado);
+  const interrompida = interrompidaDoRepo(s.repo, tarefas);
   const itens = tarefas.slice(0, 5).map((t) => {
     const [rot] = sitTarefa(t);
     return `<li>${pontoTarefa(t)}
@@ -1100,7 +1354,7 @@ function blocoHistorico(s, ocupado) {
         ${t.resultado ? `<span class="hist-resultado">${esc(t.resultado)}</span>` : ''}</div>
       <button class="btn pequeno fantasma" data-ver-tarefa="${esc(t.id)}">ver saída</button></li>`;
   }).join('');
-  const botao = voltar
+  const botao = interrompida ? caixaInterrompida(interrompida, ocupado) : voltar
     ? `<div class="caixa info hist-voltar"><span>Última atualização: <code>${esc(voltar.meta.antes.slice(0, 7))}</code> → <code>${esc(voltar.meta.depois.slice(0, 7))}</code> (${dataHora(voltar.criada)})</span>
         <button class="btn pequeno" data-voltar="${esc(voltar.id)}">Voltar para ${esc(voltar.meta.antes.slice(0, 7))}</button></div>` : '';
   return `${botao}<ul class="hist-lista">${itens}</ul>`;
@@ -1260,14 +1514,33 @@ function caminhoLog(id, nome) {
   return `/api/servicos/${encodeURIComponent(id)}/logs/${encodeURIComponent(nome)}`;
 }
 
+// Logs recolhidos: só o título fica na gaveta e nada é lido do servidor.
+let logsAbertos = false;
+function abrirLogs(sim, preferido = null) {
+  if (sim && document.body.classList.contains('perfil-leitura')) return; // logs: só operador e admin
+  logsAbertos = sim;
+  $('#detalhe').classList.toggle('logs-recolhidos', !sim);
+  $('#log-abrir').setAttribute('aria-expanded', String(sim));
+  $('#log-abrir').title = sim ? 'Recolher os logs' : 'Mostrar os logs';
+  if (sim && detalheId) { carregarListaLogs(preferido); return; }
+  $('#log-arquivo').innerHTML = '';
+  $('#log-baixar').hidden = true;
+  $('.gaveta-logs').classList.add('sem-arquivo');
+  mensagemLog('');
+}
+
 async function carregarListaLogs(preferido = null) {
   const id = detalheId;
   const sel = $('#log-arquivo');
+  // Sem arquivo na lista (lendo pela 1ª vez ou nenhum log): o seletor vazio e os filtros ficam escondidos.
+  const area = $('.gaveta-logs');
+  area.classList.toggle('sem-arquivo', !sel.options.length);
   mensagemLog('carregando…');
   $('#log-baixar').hidden = true;
   try {
     const { arquivos } = await api(`/api/servicos/${encodeURIComponent(id)}/logs`);
-    if (id !== detalheId) return;
+    if (id !== detalheId || !logsAbertos) return;
+    area.classList.toggle('sem-arquivo', !arquivos.length);
     // Mais útil primeiro: log próprio do app, depois saída, erros e o log do WinSW.
     const ordem = (a) => (a.nome.startsWith('app/') ? 0 : a.nome.endsWith('.out.log') ? 1 : a.nome.endsWith('.err.log') ? 2 : 3);
     const rotulo = (a) => (a.nome.startsWith('app/') ? `Log do sistema (${a.nome.slice(4)})`
@@ -1275,10 +1548,12 @@ async function carregarListaLogs(preferido = null) {
         : a.nome.endsWith('.wrapper.log') ? 'Serviço (WinSW)' : a.nome);
     arquivos.sort((a, b) => ordem(a) - ordem(b));
     sel.innerHTML = arquivos.map((a) => `<option value="${esc(a.nome)}">${esc(rotulo(a))} · ${numero(a.tamanho / 1024)} KB · ${dataHora(a.modificado)}</option>`).join('');
-    if (!arquivos.length) { mensagemLog('Nenhum log encontrado.'); return; }
+    if (!arquivos.length) { mensagemLog('Nenhum log encontrado para este sistema.'); return; }
     if (preferido && arquivos.some((a) => a.nome === preferido)) sel.value = preferido;
     await lerLog(true);
-  } catch (e) { mensagemLog(e.message); }
+  } catch (e) {
+    if (id === detalheId && logsAbertos) mensagemLog(e.message);
+  }
 }
 
 async function lerLog(irParaFim = false) {
@@ -1299,7 +1574,14 @@ async function lerLog(irParaFim = false) {
       return;
     }
     mostrarLinhas(linhas, irParaFim);
-  } catch (e) { mensagemLog(e.message); }
+    leituraOk('log');
+  } catch (e) {
+    if (id !== detalheId || nome !== $('#log-arquivo').value) return;
+    // Falha passageira na leitura ao vivo: as linhas já na tela ficam (com um aviso só);
+    // a mensagem no lugar do log só quando não há nada para mostrar ou o pedido foi do usuário.
+    if (!irParaFim && logLinhas.length) avisoLeitura('log', e);
+    else mensagemLog(e.message);
+  }
 }
 
 function expandirLogs(sim) {
@@ -1313,7 +1595,7 @@ function expandirLogs(sim) {
 
 function nivelLog(problemas) {
   logSoProblemas = problemas;
-  $$('[data-log-nivel]').forEach((b) => b.classList.toggle('ativo', !!b.dataset.logNivel === problemas));
+  $$('[data-log-nivel]').forEach((b) => marcar(b, !!b.dataset.logNivel === problemas));
 }
 
 // ---------- ações ----------
@@ -1340,21 +1622,24 @@ async function atualizarRepo(repo) {
   const svcs = estado.servicos.filter((s) => r.servicos.includes(s.id));
   const inst = svcs.filter((s) => instalado(s) && !s.painel);
   const criticos = svcs.filter((s) => s.critico);
-  const node = inst.filter((s) => s.tipo === 'node');
+  const node = inst.filter((s) => s.tipo === 'node' && s.status.estado !== 'stopped');
   let corpo = '';
   if (v.atras) {
-    corpo += `<p><strong>${v.atras}</strong> atualização(ões) em <code>${esc(repo)}</code> (<code>${esc(v.curto)}</code> → <code>${esc(v.remoto_curto)}</code>):</p>
+    corpo += `<p><strong>${numero(v.atras)}</strong> ${v.atras === 1 ? 'atualização' : 'atualizações'} em <code>${esc(repo)}</code> (<code>${esc(v.curto)}</code> → <code>${esc(v.remoto_curto)}</code>):</p>
       <ul class="commits">${(v.novos || []).map((c) => `<li><code>${esc(c.curto)}</code><span>${esc(c.assunto)}</span><span class="suave">${esc(c.autor)} · ${dataHora(c.data)}</span></li>`).join('')}</ul>`;
   } else {
     corpo += `<p>Pela última busca, <code>${esc(repo)}</code> já está igual ao GitHub. O painel busca de novo e, se não houver nada novo, não reinicia nada.</p>`;
   }
+  const parados = inst.filter((s) => s.status.estado === 'stopped');
+  const ligados = inst.filter((s) => s.status.estado !== 'stopped');
   if (inst.length) {
-    corpo += `<p>Depois de baixar o código, reinstala e reinicia: ${inst.map((s) => `<strong>${esc(s.nome)}</strong>`).join(', ')}.</p>`;
+    if (ligados.length) corpo += `<p>Depois de baixar o código, reinstala e reinicia: ${ligados.map((s) => `<strong>${esc(s.nome)}</strong>`).join(', ')}.</p>`;
+    if (parados.length) corpo += `<p class="suave">${parados.map((s) => esc(s.nome)).join(', ')} ${parados.length > 1 ? 'estão parados e vão continuar parados' : 'está parado e vai continuar parado'} (só ${parados.length > 1 ? 'são reinstalados' : 'é reinstalado'}).</p>`;
     if (repo !== estado.infra) corpo += `<p class="suave">${inst.length > 1 ? 'Se algum deles não subir' : 'Se ele não subir'} na versão nova, o painel volta sozinho para <code>${esc(v.curto || 'a versão atual')}</code>${inst.length > 1 ? ' e reinstala todos' : ''}.</p>`;
   } else if (repo === estado.infra) {
     corpo += '<p>Só atualiza scripts e <code>servicos.json</code>. Para carregar mudanças no próprio painel, use "Reiniciar painel" depois.</p>';
   }
-  if (node.length) corpo += `<div class="caixa alerta">${node.map((s) => esc(s.nome)).join(', ')} fica(m) parado(s) durante a instalação das dependências (npm), o que pode levar alguns minutos nesta máquina.</div>`;
+  if (node.length) corpo += `<div class="caixa alerta">${node.map((s) => esc(s.nome)).join(', ')} ${node.length === 1 ? 'fica parado' : 'ficam parados'} durante a instalação das dependências (npm), o que pode levar alguns minutos nesta máquina.</div>`;
   if (criticos.length) {
     corpo += `<div class="caixa alerta"><strong>Inclui sistema crítico</strong> (${criticos.map((s) => esc(s.nome)).join(', ')}).
       Prefira "Testar versão nova" (na gaveta do sistema): sobe em paralelo na porta de teste${criticos.some((s) => !s.porta) ? ' (bots com DRY_RUN)' : ''} sem tocar a produção. Se a versão nova não subir, ela é desfeita sozinha; se subir mas não estiver boa, use "Voltar versão".</div>`;
@@ -1435,14 +1720,43 @@ async function descartarTeste(repo) {
   } catch (e) { aviso(e.message, true); }
 }
 
-async function voltarVersao(tid) {
+async function acharTarefa(tid) {
   const achar = (lista) => (lista || []).find((x) => x.id === tid);
-  let t = achar(historicoDetalhe && historicoDetalhe.tarefas) || achar(tarefasCache);
-  if (!t) {
-    try { t = achar((await api('/api/tarefas')).tarefas); } catch (e) { aviso(e.message, true); return; }
-  }
+  const t = achar(historicoDetalhe && historicoDetalhe.tarefas) || achar(tarefasCache);
+  if (t) return t;
+  try { return achar((await api('/api/tarefas')).tarefas); } catch (e) { aviso(e.message, true); return null; }
+}
+
+const repoDaTarefa = (t) => (t.alvos.find((a) => a.startsWith('repo:')) || '').slice(5);
+
+async function refazerTarefa(tid) {
+  const t = await acharTarefa(tid);
   if (!t) return;
-  const repo = t.alvos[0].slice(5);
+  const repo = repoDaTarefa(t);
+  const r = estado.repos[repo] || {};
+  const m = t.meta || {};
+  const exigir = t.tipo !== 'homologar' && r.critico ? repo : null;
+  const parados = (m.parados || []).map(nomeDe);
+  const corpo = `<p>Refazer <strong>${esc(t.titulo)}</strong>, interrompida pelo reinício do painel?</p>
+    ${t.tipo === 'atualizar' || t.tipo === 'publicar' ? `<p class="suave">${m.depois ? `Vai para o mesmo commit (<code>${esc(m.depois.slice(0, 7))}</code>) e reinstala os sistemas` : 'Busca de novo no GitHub e reinstala os sistemas'}; se algum não subir, volta sozinho para <code>${esc((m.antes || '').slice(0, 7) || 'a versão anterior')}</code>.</p>` : ''}
+    ${t.tipo === 'voltar' ? '<p class="suave">Volta para a mesma versão e reinstala os sistemas do repositório.</p>' : ''}
+    ${t.tipo === 'homologar' ? `<p class="suave">Sobe de novo o teste de <code>${esc((m.sha || '').slice(0, 7) || 'a versão nova')}</code>, sem tocar a produção.</p>` : ''}
+    ${parados.length ? `<p class="suave">${esc(parados.join(', '))} ${parados.length > 1 ? 'estavam parados e continuam parados' : 'estava parado e continua parado'}.</p>` : ''}`;
+  const resp = await confirmar({ titulo: 'Refazer tarefa interrompida', corpo, botao: 'Refazer', exigir });
+  if (!resp) return;
+  try {
+    const { tarefa } = await api(`/api/tarefas/${encodeURIComponent(tid)}/refazer`, { corpo: resp });
+    aviso(`${tarefa.titulo}: ${tarefa.status === 'fila' ? 'na fila' : 'em andamento'}.`);
+    fecharDetalhe();
+    abrirAba('tarefas');
+    abrirTarefa(tarefa.id);
+  } catch (e) { aviso(e.message, true); }
+}
+
+async function voltarVersao(tid) {
+  const t = await acharTarefa(tid);
+  if (!t) return;
+  const repo = repoDaTarefa(t);
   const r = estado.repos[repo] || {};
   const corpo = `<p>Voltar <code>${esc(repo)}</code> para a versão anterior (<code>${esc(t.meta.antes.slice(0, 7))}</code>) e reinstalar os sistemas dele?</p>
     <p class="suave">Arquivos fora do git (.env, bancos, uploads) não são tocados.</p>`;
@@ -1458,12 +1772,58 @@ async function voltarVersao(tid) {
 }
 
 async function reiniciarPainel() {
-  const ok = await confirmar({ titulo: 'Reiniciar painel', corpo: '<p>O painel fica fora por alguns segundos e a página recarrega sozinha. Os outros sistemas não são afetados.</p>', botao: 'Reiniciar' });
+  const ok = await confirmar({ titulo: 'Reiniciar painel', corpo: '<p>O painel fica fora por alguns segundos e a página recarrega sozinha quando ele voltar. Os outros sistemas não são afetados.</p>', botao: 'Reiniciar' });
   if (!ok) return;
+  // fetch próprio (e não api()): a recusa traz "pode_forcar" e a lista das tarefas ativas.
+  const enviar = async (corpo) => {
+    const resp = await fetch('/api/painel/reiniciar', {
+      method: 'POST', headers: { 'X-CSRF-Token': CSRF, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo),
+    });
+    if (resp.status === 401) { location.href = '/login'; throw new Error('Sessão expirada'); }
+    return { ok: resp.ok, status: resp.status, dados: await resp.json().catch(() => ({})) };
+  };
+  // Recarrega quando o painel voltar: consulta /login a cada 2 s, até 90 s. Espera ver o painel cair
+  // (o reinício começa uns 3 s depois da resposta); se não chegar a ver, recarrega depois de 30 s.
+  const esperarVoltar = () => {
+    const inicio = Date.now();
+    let caiu = false;
+    const tentar = async () => {
+      const passou = Date.now() - inicio;
+      let respondeu = false;
+      try {
+        const opcoes = { cache: 'no-store' };
+        if (window.AbortSignal && AbortSignal.timeout) opcoes.signal = AbortSignal.timeout(8000);
+        respondeu = (await fetch('/login', opcoes)).ok;
+      } catch (e) { /* fora do ar */ }
+      if (!respondeu) caiu = true;
+      if (respondeu && (caiu || passou >= 30000)) { location.reload(); return; }
+      if (passou >= 90000) {
+        aviso('O painel não voltou em 90 s. Confira o serviço empresa-painel no servidor e recarregue a página.', true);
+        return;
+      }
+      aviso(`Reiniciando o painel… (${Math.round(passou / 1000)} s)`);
+      setTimeout(tentar, 2000);
+    };
+    setTimeout(tentar, 2000);
+  };
   try {
-    await api('/api/painel/reiniciar', { corpo: {} });
+    let r = await enviar({});
+    if (!r.ok && r.dados.pode_forcar) {
+      const linhas = (r.dados.tarefas || []).map((t) => {
+        const quando = t.status === 'rodando' ? `rodando há ${desde(t.inicio)}` : `na fila há ${desde(t.criada)}`;
+        return `<li>${esc(t.titulo)}: ${quando}${t.travada ? ' (passou do tempo máximo)' : ''}</li>`;
+      }).join('');
+      const forcar = await confirmar({
+        titulo: 'Forçar reinício do painel',
+        corpo: `<p>${esc(r.dados.erro)}</p><ul>${linhas}</ul><p>Forçando, essas tarefas são encerradas junto com o painel e ficam como "interrompidas". Depois, confira cada sistema na aba Tarefas.</p>`,
+        botao: 'Forçar reinício', exigir: 'forçar', perigo: true,
+      });
+      if (!forcar) return;
+      r = await enviar({ forcar: true, confirmacao: forcar.confirmacao });
+    }
+    if (!r.ok) throw new Error(r.dados.erro || `Erro ${r.status}`);
     aviso('Reiniciando o painel…');
-    setTimeout(() => location.reload(), 12000);
+    esperarVoltar();
   } catch (e) { aviso(e.message, true); }
 }
 
@@ -1477,17 +1837,16 @@ async function errosVistos(id) {
 function bootVisto(chave) {
   // Guarda só os do boot atual (o resto já não aparece).
   const boot = estado.boot_resumo && estado.boot_resumo.boot;
-  const lista = bootVistos().filter((k) => k.startsWith(`${boot}|`));
+  const lista = bootVistos().filter((k) => boot && k.includes(boot));
   if (!lista.includes(chave)) lista.push(chave);
   guardar('boot-visto', JSON.stringify(lista));
-  desenharResumo();
   desenharAtencao();
   desenharTitulo();
 }
 
 function executarAcao(el) {
   const { acao, id, repo } = el.dataset;
-  if (acao === 'detalhes') abrirDetalhe(id, el.dataset.log, !!el.dataset.logs);
+  if (acao === 'detalhes') { focoDetalhe = el.dataset.foco || null; abrirDetalhe(id, el.dataset.log, !!el.dataset.logs); }
   else if (acao === 'erros-visto') errosVistos(id);
   else if (acao === 'boot-visto') bootVisto(id);
   else if (acao === 'atualizar') atualizarRepo(repo);
@@ -1496,6 +1855,7 @@ function executarAcao(el) {
   else if (acao === 'descartar-teste') descartarTeste(repo);
   else if (acao === 'reiniciar-painel') reiniciarPainel();
   else if (acao === 'aba-sql') { abrirAba('sql'); window.scrollTo({ top: 0 }); }
+  else if (acao === 'aba-rede') { abrirAba('rede'); window.scrollTo({ top: 0 }); }
   else acaoServico(id, acao);
 }
 
@@ -1540,7 +1900,12 @@ async function carregarTarefas() {
       </div>`;
     }).join('') || `<div class="vazio">${filtroPedido ? 'Nenhuma tarefa deste sistema.' : 'Nenhuma tarefa ainda. Reinícios, atualizações e builds aparecem aqui.'}</div>`;
     if (tarefaAberta) desenharResumoTarefa(tarefas.find((t) => t.id === tarefaAberta));
-  } catch (e) { aviso(e.message, true); }
+    leituraOk('tarefas');
+  } catch (e) {
+    if (filtroPedido !== filtroTarefas) return;
+    if (!$('#lista-tarefas').firstElementChild || $('#lista-tarefas .erro-carga')) erroCarga($('#lista-tarefas'), e, 'tarefas', carregarTarefas);
+    else avisoLeitura('tarefas', e);
+  }
 }
 
 function desenharResumoTarefa(t) {
@@ -1550,11 +1915,13 @@ function desenharResumoTarefa(t) {
   $('#saida-status').hidden = false;
   $('#saida-status').textContent = rot;
   $('#saida-status').className = `selo ${cls}`;
-  const podeVoltar = t.tipo === 'atualizar' && t.meta && t.meta.antes && t.meta.depois && !t.meta.voltou_para
-    && !['fila', 'rodando'].includes(t.status);
-  const texto = t.resultado || (t.status === 'rodando' ? `Executando há ${duracaoTarefa(t)}…` : t.status === 'fila' ? 'Aguardando a tarefa anterior terminar.' : '');
-  box.hidden = !texto && !podeVoltar;
+  const podeVoltar = podeVoltarTarefa(t);
+  const podeRefazer = t.status === 'interrompida' && REFAZIVEIS.includes(t.tipo);
+  let texto = t.resultado || (t.status === 'rodando' ? `Executando há ${duracaoTarefa(t)}…` : t.status === 'fila' ? 'Aguardando a tarefa anterior terminar.' : '');
+  if (podeRefazer) texto += ' Confira o sistema: refaça a tarefa ou volte para a versão anterior.';
+  box.hidden = !texto && !podeVoltar && !podeRefazer;
   box.innerHTML = `<div class="caixa ${cls}">${esc(texto)}
+    ${podeRefazer ? ` <button class="btn pequeno primario" data-refazer="${esc(t.id)}">Refazer</button>` : ''}
     ${podeVoltar ? ` <button class="btn pequeno" data-voltar="${esc(t.id)}">Voltar para ${esc(t.meta.antes.slice(0, 7))}</button>` : ''}</div>`;
 }
 
@@ -1574,6 +1941,10 @@ let geracaoSaida = 0; // muda a cada abrirTarefa: uma leitura antiga não anexa 
 async function lerSaida() {
   // Uma leitura por vez: duas em paralelo usariam o mesmo "desde" e duplicariam o texto.
   if (!tarefaAberta) return;
+  if (document.body.classList.contains('perfil-leitura')) {
+    $('#saida').textContent = 'A saída das tarefas é só para operador e administrador.';
+    return;
+  }
   if (lendoSaida) { relerSaida = true; return; }
   lendoSaida = true;
   const tid = tarefaAberta;
@@ -1588,7 +1959,8 @@ async function lerSaida() {
     if (noFim) pre.scrollTop = pre.scrollHeight;
     $('#saida-titulo').textContent = d.tarefa.titulo;
     desenharResumoTarefa(d.tarefa);
-  } catch (e) { aviso(e.message, true); } finally {
+    leituraOk('saida');
+  } catch (e) { if (geracao === geracaoSaida) avisoLeitura('saida', e); } finally {
     lendoSaida = false;
     if (relerSaida) { relerSaida = false; lerSaida(); }
   }
@@ -1633,7 +2005,12 @@ async function carregarBuilds() {
           ${gerando}${ultimoHtml}${historico}
         </div></div>`;
     }).join(''));
-  } catch (e) { aviso(e.message, true); }
+    leituraOk('builds');
+  } catch (e) {
+    const lista = $('#lista-builds');
+    if (!lista.firstElementChild || lista.querySelector('.erro-carga')) erroCarga(lista, e, 'builds', carregarBuilds);
+    else avisoLeitura('builds', e);
+  }
 }
 
 async function gerarBuild(id) {
@@ -1651,9 +2028,19 @@ async function gerarBuild(id) {
 
 // ---------- abas e eventos ----------
 function abrirAba(nome) {
+  // Aba lembrada que o perfil não vê mais (ex.: SQL, agora só de admin): abre a visão geral.
+  const botao = $(`.aba[data-aba="${CSS.escape(nome)}"]`);
+  if (!botao || getComputedStyle(botao).display === 'none') nome = 'sistemas';
   abaAtual = nome;
+  document.body.dataset.aba = nome;
   guardar('aba', nome);
-  $$('.aba').forEach((b) => b.classList.toggle('ativa', b.dataset.aba === nome));
+  $$('.aba').forEach((b) => {
+    b.classList.toggle('ativa', b.dataset.aba === nome);
+    b.setAttribute('aria-selected', String(b.dataset.aba === nome));
+  });
+  // Janela baixa, o menu lateral rola: a ativa (inclusive a lembrada ao recarregar) fica à vista.
+  const ativa = $(`.aba[data-aba="${CSS.escape(nome)}"]`);
+  if (ativa) ativa.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   $$('.painel-aba').forEach((s) => { s.hidden = s.id !== `aba-${nome}`; });
   if (nome === 'tarefas') { carregarTarefas(); if (tarefaAberta) abrirTarefa(tarefaAberta); }
   if (nome === 'builds') carregarBuilds();
@@ -1662,6 +2049,8 @@ function abrirAba(nome) {
   if (nome === 'operacao' && typeof abrirAbaOperacao === 'function') abrirAbaOperacao();
   if (nome === 'usuarios' && typeof abrirAbaSessoes === 'function') abrirAbaSessoes();
   if (nome === 'whatsapp' && typeof abrirAbaWhatsapp === 'function') abrirAbaWhatsapp();
+  if (nome === 'comandos' && typeof abrirAbaComandos === 'function') abrirAbaComandos();
+  if (nome === 'rede' && typeof abrirAbaRede === 'function') abrirAbaRede();
 }
 
 function definirFiltro(novo) {
@@ -1672,7 +2061,15 @@ function definirFiltro(novo) {
 
 $$('.aba').forEach((b) => b.addEventListener('click', () => abrirAba(b.dataset.aba)));
 $$('.chip[data-filtro]').forEach((c) => c.addEventListener('click', () => definirFiltro(c.dataset.filtro)));
+$('#atencao-topo').addEventListener('click', alternarAtencao);
 $('#busca').addEventListener('input', (ev) => { busca = ev.target.value.trim().toLowerCase(); if (estado) desenharGrupos(); });
+// Linha do sistema pelo teclado: Enter ou espaço abre os detalhes, como o clique.
+$('#grupos').addEventListener('keydown', (ev) => {
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('[data-sis]')) {
+    ev.preventDefault();
+    abrirDetalhe(ev.target.dataset.sis);
+  }
+});
 
 document.addEventListener('click', (ev) => {
   const verTarefa = ev.target.closest('[data-ver-tarefa]');
@@ -1682,13 +2079,8 @@ document.addEventListener('click', (ev) => {
     if (!document.body.classList.contains('perfil-leitura')) { sessoesFoco = verUsuarios.dataset.verUsuarios; abrirAba('usuarios'); }
     return;
   }
-  const resumo = ev.target.closest('[data-resumo]');
-  if (resumo) {
-    if (resumo.dataset.resumo === 'tarefas') abrirAba('tarefas');
-    else if (resumo.dataset.resumo === 'usuarios') { if (!document.body.classList.contains('perfil-leitura')) abrirAba('usuarios'); }
-    else { definirFiltro(resumo.dataset.resumo); $('.barra-filtros').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-    return;
-  }
+  const numeroClicado = ev.target.closest('[data-ir-numero]');
+  if (numeroClicado) { irNumero(numeroClicado.dataset.irNumero); return; }
   const acao = ev.target.closest('[data-acao]');
   if (acao && !acao.disabled) { executarAcao(acao); return; }
   const abrirUso = ev.target.closest('[data-abrir-uso]');
@@ -1706,6 +2098,8 @@ document.addEventListener('click', (ev) => {
   }
   const voltar = ev.target.closest('[data-voltar]');
   if (voltar) { voltarVersao(voltar.dataset.voltar); return; }
+  const refazer = ev.target.closest('[data-refazer]');
+  if (refazer) { refazerTarefa(refazer.dataset.refazer); return; }
   const build = ev.target.closest('[data-build]');
   if (build && !build.disabled) { gerarBuild(build.dataset.build); return; }
   const tarefa = ev.target.closest('[data-tarefa]');
@@ -1742,6 +2136,7 @@ $('#log-ant').addEventListener('click', () => pularLog(-1));
 $('#log-prox').addEventListener('click', () => pularLog(1));
 $('#log-fim').addEventListener('click', () => mostrarLinhas(logPendente || logLinhas, true));
 $('#log-expandir').addEventListener('click', () => expandirLogs(!$('#detalhe').classList.contains('logs-expandido')));
+$('#log-abrir').addEventListener('click', () => abrirLogs(!logsAbertos));
 preLog.addEventListener('scroll', () => {
   logGrudado = logNoFim();
   // Voltou ao fim com linhas novas guardadas: mostra já, sem esperar a próxima leitura.
@@ -1751,11 +2146,23 @@ preLog.addEventListener('scroll', () => {
 // Gaveta expandida/recolhida ou janela redimensionada: quem estava no fim continua no fim.
 new ResizeObserver(() => { if (logGrudado) preLog.scrollTop = preLog.scrollHeight; }).observe(preLog);
 $('#filtro-tarefas').addEventListener('change', (ev) => { filtroTarefas = ev.target.value; carregarTarefas(); });
+// Com qualquer <dialog> aberto (confirmação, "Minha senha", usuários…), o Esc é dele: fecha só o diálogo.
 document.addEventListener('keydown', (ev) => {
-  if (ev.key !== 'Escape' || $('#modal').open || ev.defaultPrevented) return;
+  if (ev.key !== 'Escape' || $('dialog[open]') || ev.defaultPrevented) return;
   if (!$('#menu-lista').hidden) fecharMenu();
   else if (detalheId) fecharDetalhe();
   else if (usoMaquinaAberto) fecharUsoMaquina();
+  else fecharLateralNoEsc(); // painel-lateral.js
+});
+
+// "/" vai para a busca de sistemas (na aba Rede, para a busca de lá: painel-aparelhos.js).
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== '/' || ev.ctrlKey || ev.metaKey || ev.altKey || ev.defaultPrevented || abaAtual !== 'sistemas') return;
+  if ($('dialog[open]') || detalheId || usoMaquinaAberto || document.body.classList.contains('modo-campo')
+    || ev.target.matches('input, textarea, select, [contenteditable]')) return;
+  ev.preventDefault();
+  $('#busca').focus();
+  $('#busca').select();
 });
 
 // "Verificar GitHub": o botão acompanha a busca (feita em segundo plano pelo monitor) e, ao
@@ -1770,8 +2177,8 @@ function desenharBotaoVerificar() {
     pararEsperaBusca();
     const falhas = Object.entries(estado.repos).filter(([, r]) => r.versao && r.versao.erro_busca);
     const novas = reposComAtualizacao();
-    if (falhas.length) aviso(`Não consegui buscar ${falhas.length} repositório(s) no GitHub: ${falhas.map(([n]) => n).join(', ')}.`, true);
-    else if (novas.length) aviso(`GitHub verificado: ${novas.length} repositório(s) com atualização (${novas.map(([n]) => n).join(', ')}).`);
+    if (falhas.length) aviso(`Não consegui buscar ${plural(falhas.length, 'repositório', 'repositórios')} no GitHub: ${falhas.map(([n]) => n).join(', ')}.`, true);
+    else if (novas.length) aviso(`GitHub verificado: ${plural(novas.length, 'repositório', 'repositórios')} com atualização (${novas.map(([n]) => n).join(', ')}).`);
     else aviso('GitHub verificado: tudo igual ao GitHub.');
     if (abaAtual === 'builds') carregarBuilds();
   }
@@ -1806,22 +2213,24 @@ $('#btn-verificar').addEventListener('click', async () => {
 });
 
 // Atualização periódica (pausa com a aba do navegador escondida).
-setInterval(() => { if (!document.hidden) carregarEstado(); }, 5000);
-setInterval(() => { if (!document.hidden && detalheId && $('#log-auto').checked) lerLog(); }, 5000);
-setInterval(() => { if (!document.hidden && detalheId) carregarHistoricoDetalhe(); }, 5000);
+// No modo em campo (celular, painel-campo.js) a visão geral fica escondida: não gasta bateria nem dados com ela.
+// umaPorVez: com o painel demorando, o ciclo seguinte espera a resposta do anterior em vez de empilhar pedidos.
+setInterval(() => { if (!document.hidden && !document.body.classList.contains('modo-campo')) umaPorVez('estado', carregarEstado); }, 8000);
+setInterval(() => { if (!document.hidden && detalheId && logsAbertos && $('#log-auto').checked) umaPorVez('log', () => lerLog()); }, 8000);
+setInterval(() => { if (!document.hidden && detalheId) umaPorVez('historico', carregarHistoricoDetalhe); }, 8000);
 setInterval(() => {
   if (document.hidden || abaAtual !== 'tarefas') return;
-  carregarTarefas();
+  umaPorVez('tarefas', carregarTarefas);
   lerSaida();
 }, 2500);
-setInterval(() => { if (!document.hidden && abaAtual === 'builds') carregarBuilds(); }, 10000);
+setInterval(() => { if (!document.hidden && abaAtual === 'builds') umaPorVez('builds', carregarBuilds); }, 10000);
 // O histórico ganha um ponto por minuto: buscar mais que isso não mostra nada novo.
-setInterval(() => { if (!document.hidden && usoMaquinaAberto) carregarHistMaquina(); }, 60000);
-setInterval(() => { if (!document.hidden && detalheId) carregarUsoDetalhe(); }, 60000);
+setInterval(() => { if (!document.hidden && usoMaquinaAberto) umaPorVez('hist-maquina', carregarHistMaquina); }, 60000);
+setInterval(() => { if (!document.hidden && detalheId) umaPorVez('uso-detalhe', carregarUsoDetalhe); }, 60000);
 
 filtro = lembrar('filtro', 'todos');
-if (['500', '2000', '5000'].includes(lembrar('log-linhas', '500'))) $('#log-linhas').value = lembrar('log-linhas', '500');
+if (['500', '2000', '8000'].includes(lembrar('log-linhas', '500'))) $('#log-linhas').value = lembrar('log-linhas', '500');
 if (lembrar('log-expandido', '') === '1') expandirLogs(true);
 abrirAba(lembrar('aba', 'sistemas'));
-montarMedidores();
+montarNumeros();
 carregarEstado();

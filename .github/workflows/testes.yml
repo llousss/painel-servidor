@@ -26,6 +26,11 @@ jobs:
           cache-dependency-path: painel/requirements.txt
       - name: Dependências (mesmas versões do servidor)
         run: python -m pip install -r painel/requirements.txt -c constraints.txt
+      - name: Aquecer o PowerShell 5.1
+        # O primeiro powershell.exe do runner às vezes leva mais de 1 min para abrir (cache de módulos):
+        # pago aqui, fora do tempo limite dos testes que chamam o PowerShell de verdade.
+        shell: cmd
+        run: powershell.exe -NoProfile -NonInteractive -Command "$PSVersionTable.PSVersion.ToString()"
       - name: Testes
         # cmd, não o pwsh padrão: o PSModulePath do PowerShell 7 quebra o powershell.exe 5.1 que os
         # testes chamam (Get-FileHash "não reconhecido"), como no servidor.

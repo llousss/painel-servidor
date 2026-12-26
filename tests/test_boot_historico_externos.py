@@ -1,5 +1,5 @@
 """Resumo do reinício (boots.py), histórico de CPU/memória (historico.py) e sistemas fora do
-gerenciador (tarefas 8, 9 e 10 de docs/melhorias-painel.md).
+gerenciador.
 
 Rodar da raiz do repositório, com o Python da venv do painel:
     python -m unittest discover -s tests
@@ -334,11 +334,18 @@ class TestExternos(unittest.TestCase):
         finally:
             proc.kill()
             proc.wait()
+        # Enquanto o Popen segura o handle, o Windows pode manter o ping encerrado na lista de processos (caiu assim no
+        # CI em 23/11 e 18/12). Solta o handle e espera o próprio sistema deixar de listá-lo antes de cobrar o monitor.
+        pid = proc.pid
+        del proc
+        fim = time.monotonic() + 10
+        while time.monotonic() < fim and any(p.pid == pid for p in psutil.process_iter()):
+            time.sleep(0.2)
         # Processo sumiu: busca de novo na hora e não o encontra mais. Outro ping.exe da máquina (o runner do GitHub
         # às vezes tem um rodando) pode aparecer na busca: o estado só tem de ser "parado" se não houver nenhum.
         estado = mon._externo(e, set())['estado']
         achados = mon._ext_pids['ping'][0]
-        self.assertNotIn(proc.pid, achados, f'o ping encerrado continua na lista: {achados}')
+        self.assertNotIn(pid, achados, f'o ping encerrado continua na lista: {achados}')
         outros = [p.pid for p in psutil.process_iter(['name']) if (p.info['name'] or '').lower() == 'ping.exe']
         self.assertEqual(estado, 'running' if outros else 'stopped', f'pids achados {achados}, outros ping.exe {outros}')
 

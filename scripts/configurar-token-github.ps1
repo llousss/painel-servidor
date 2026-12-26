@@ -3,7 +3,7 @@
   Grava o token de leitura do GitHub (empresa) para o painel e testa o acesso aos repositórios.
 
 .DESCRIPTION
-  Rodar no servidor, num PowerShell como Administrador aberto pelo TeamViewer (não por SSH).
+  Rodar no servidor, num PowerShell como Administrador aberto na própria máquina ou por acesso remoto (não por SSH).
 
   1. Pede o token sem mostrá-lo na tela (fine-grained, "Contents: Read-only").
   2. Testa "git ls-remote" em todos os repositórios de servicos.json (serviços e ERP web).

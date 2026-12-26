@@ -385,16 +385,39 @@ class TestBackup(Raiz):
     def test_copia_para_destino_e_confere(self):
         destino = self.raiz / 'nas'
         cfg = dict(backup.PADROES, destino=str(destino))
+        destino.mkdir()
+        for n in ('backup-20251230-020000.zip', 'backup-20260101-020000.zip', 'LEIA.txt'):  # a mesma semana
+            (destino / n).write_bytes(b'x')
+        cfg.update(manter=1, manter_semanais=1)
         servicos = [{'id': 'app1', 'nome': 'App 1', 'repo': 'app1'}]
         with mock.patch.object(config, 'servicos', lambda: servicos), mock.patch.object(backup, 'cfg', lambda: cfg):
             ctx, t = ctx_teste(self.raiz / 't.log')
             r = backup.tarefa_backup()(ctx)
             self.assertIn('copiado para', r)
+            self.assertEqual(sorted(f.name for f in destino.iterdir()),
+                             ['LEIA.txt', 'backup-20260101-020000.zip', t['meta']['arquivo']])
             self.assertTrue((destino / t['meta']['arquivo']).is_file())
             self.assertTrue(backup.historico()[0]['teste']['ok'])
             ctx, _ = ctx_teste(self.raiz / 't2.log')
             self.assertIn('íntegro', backup.tarefa_testar(t['meta']['arquivo'])(ctx))
             self.assertIsNone(backup.localizar('../x.zip'))
+
+    def test_retencao_diaria_e_semanal(self):
+        # 60 dias seguidos, limpando a cada dia como em produção (o de hoje acabou de ser copiado)
+        nomes, inicio = [], datetime(2026, 10, 1, 2, 0)
+        for i in range(60):
+            nomes.append(f'backup-{inicio + timedelta(days=i):%Y%m%d-%H%M%S}.zip')
+            nomes = sorted(backup._a_guardar(nomes, 7, 4))
+        dias = [n[7:15] for n in nomes]
+        # último dia: domingo 29/11. Diárias 23 a 29/11; semanais: os quatro domingos anteriores
+        self.assertEqual(dias, ['20261101', '20261108', '20261115', '20261122'] + [f'202611{d}' for d in range(23, 30)])
+        # dois no mesmo dia contam como um dia: fica o mais novo; sem semanais, só as diárias
+        nomes.append('backup-20261129-150000.zip')
+        ficam = backup._a_guardar(nomes, 7, 4)
+        self.assertEqual(len(ficam), 11)
+        self.assertIn('backup-20261129-150000.zip', ficam)
+        self.assertNotIn('backup-20261129-020000.zip', ficam)
+        self.assertEqual(len(backup._a_guardar(nomes, 7, 0)), 7)
 
     def test_agenda_e_alertas(self):
         self.assertTrue(backup.devido(datetime(2026, 10, 14, 2, 1), '2026-10-13'))
@@ -536,7 +559,8 @@ class TestCommitExatoEHomologacao(Raiz):
         scripts.mkdir()
         (scripts / 'preparar-servico.ps1').write_text(PREPARAR_FALSO, encoding='utf-8')
         self.chamadas = base / 'chamadas.txt'
-        self.servicos = [{'id': 'app1', 'nome': 'App 1', 'repo': 'app1', 'tipo': 'python', 'porta': 5, 'porta_teste': 15}]
+        self.servicos = [{'id': 'app1', 'nome': 'App 1', 'repo': 'app1', 'tipo': 'python', 'porta': 5, 'porta_teste': 15,
+                          'env_teste': {'DRY_RUN': '1'}}]
         self.estado_teste = {}
         for p in (mock.patch.dict(os.environ, {'TESTE_CHAMADAS': str(self.chamadas)}),
                   mock.patch.object(config, 'SCRIPTS_DIR', scripts),

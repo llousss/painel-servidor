@@ -7,12 +7,21 @@
   <title>{% block titulo %}Painel do servidor{% endblock %}</title>
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='logo-32.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='painel.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='painel-lateral.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='painel-visao.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='painel-sql.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='painel-usuarios.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='painel-operacao.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='painel-sessoes.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='painel-whatsapp.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='painel-comandos.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='painel-rede.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='painel-campo.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='painel-inventario.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='painel-impressoras.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='painel-aparelhos.css') }}">
 </head>
-<body{% if usuario %} class="perfil-{{ usuario.perfil }}"{% endif %}>
+<body{% if usuario %} class="perfil-{{ usuario.perfil }}{{ ' menu-fechado' if request.cookies.get('painel_menu') == 'fechado' }}"{% endif %}>
 {% block corpo %}{% endblock %}
 </body>
 </html>

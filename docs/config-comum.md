@@ -79,7 +79,7 @@ ou a volta atrás, quando ainda não há `config-comum.env`. Com a condição, o
 Se sobrou alguma chave só do sistema no `.env` local e o clone for recriado, recrie o `.env` só com
 ela. O backup `.env.bak-*` tem tudo.
 
-### Passo a passo no servidor (PowerShell como Administrador, pelo TeamViewer)
+### Passo a passo no servidor (PowerShell como Administrador, na própria máquina ou por acesso remoto)
 
 1. Publique o código novo pelo painel:
    - **Atualizar infra**, depois **Reiniciar painel**;

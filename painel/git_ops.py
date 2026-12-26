@@ -11,6 +11,8 @@ import subprocess
 import threading
 from pathlib import Path
 
+import processos
+
 CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 _BASE = ['git', '-c', 'credential.helper=', '-c', 'safe.directory=*']
 _travas = {}
@@ -57,12 +59,32 @@ def comando_clone(url, destino):
     return _BASE + ['clone', '--no-checkout', url, str(destino)]
 
 
+def _executar(cmd, env, timeout):
+    """subprocess.run com timeout que funciona no Windows.
+
+    O subprocess.run só mata o git no timeout; um git-remote-https filho continua vivo segurando o pipe e a
+    leitura da saída fica pendurada para sempre (a tarefa e a fila junto). Aqui a árvore inteira morre.
+    Devolve (código, stdout, stderr) em bytes; no timeout, levanta subprocess.TimeoutExpired como antes.
+    """
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                         creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL)
+    try:
+        saida, erro = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        processos.matar_arvore(p.pid)
+        try:
+            p.communicate(timeout=10)
+        except subprocess.TimeoutExpired:  # algum neto escapou e segura o pipe: larga a leitura
+            pass
+        raise subprocess.TimeoutExpired(cmd, timeout) from None
+    return p.returncode, saida, erro
+
+
 def _rodar(cmd, nome, token, timeout):
-    p = subprocess.run(cmd, capture_output=True, env=ambiente(token),
-                       timeout=timeout, creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL)
-    if p.returncode != 0:
-        raise GitErro(p.stderr.decode('utf-8', 'replace').strip() or f'git {nome} falhou ({p.returncode})')
-    return p.stdout.decode('utf-8', 'replace').strip()
+    codigo, saida, erro = _executar(cmd, ambiente(token), timeout)
+    if codigo != 0:
+        raise GitErro(erro.decode('utf-8', 'replace').strip() or f'git {nome} falhou ({codigo})')
+    return saida.decode('utf-8', 'replace').strip()
 
 
 def git(repo_dir, *args, token=None, timeout=60):
@@ -71,11 +93,10 @@ def git(repo_dir, *args, token=None, timeout=60):
 
 def git_bytes(repo_dir, *args, timeout=60):
     """Saída crua (sem decodificar), para "git show <commit>:<arquivo>" de scripts em UTF-16/cp1252."""
-    p = subprocess.run(comando(repo_dir, *args), capture_output=True, env=ambiente(None),
-                       timeout=timeout, creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL)
-    if p.returncode != 0:
-        raise GitErro(p.stderr.decode('utf-8', 'replace').strip() or f'git {args[0]} falhou ({p.returncode})')
-    return p.stdout
+    codigo, saida, erro = _executar(comando(repo_dir, *args), ambiente(None), timeout)
+    if codigo != 0:
+        raise GitErro(erro.decode('utf-8', 'replace').strip() or f'git {args[0]} falhou ({codigo})')
+    return saida
 
 
 def ls_remote(url, branch, token, timeout=60):

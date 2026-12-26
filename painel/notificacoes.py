@@ -3,7 +3,7 @@
 Configuração no .env do painel (digitada no servidor, nunca no git):
   SMTP_HOST, SMTP_PORTA (587), SMTP_USUARIO, SMTP_SENHA, SMTP_REMETENTE (padrão: SMTP_USUARIO),
   SMTP_SEGURANCA (starttls | ssl | nenhuma; padrão starttls, ou ssl na porta 465),
-  ALERTA_PARA (e-mails da TI, separados por vírgula ou ponto e vírgula).
+  ALERTA_PARA (e-mails do TI, separados por vírgula ou ponto e vírgula).
 
 Só vai para ALERTA_PARA: o painel nunca manda nada para cliente.
 """

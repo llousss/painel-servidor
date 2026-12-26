@@ -1,0 +1,74 @@
+/* Inventário de PCs por sala (painel-inventario.js): "Cadastrar PCs" no modo em campo (mesma base de
+   painel-campo.css: uma mão, letra grande, toque >= 44 px) e o card "PCs por sala" da aba Rede. */
+
+/* abas do modo em campo (Migração de IPs / Cadastrar PCs): segunda linha do topo, largura toda */
+.campo-topo:has(.campo-abas) { flex-wrap: wrap; row-gap: 6px; }
+.campo-abas { order: 3; flex-basis: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.campo-abas .chip {
+  display: flex; align-items: center; justify-content: center; min-height: 40px; font-size: 15px; text-decoration: none;
+  white-space: nowrap;
+}
+.campo-abas .chip:focus-visible { outline: 2px solid var(--primaria); outline-offset: 2px; }
+.campo-topo:has(.campo-abas) ~ .campo-offline { top: 108px; }
+
+/* lista de salas e PCs */
+.inv-andar { font-size: 15px; color: var(--suave); margin: 18px 2px 4px; text-transform: uppercase; letter-spacing: .04em; }
+.inv-sala-item .campo-barra { margin: 4px 0 2px; height: 8px; }
+.inv-ip-lista { font-size: 16px; white-space: nowrap; }
+.inv-alerta-link {
+  display: flex; flex-direction: column; gap: 2px; margin: 10px 0; padding: 12px 14px; font-size: 15px;
+  text-decoration: none; border-radius: var(--raio);
+}
+.inv-alerta-link:focus-visible { outline: 2px solid var(--primaria); outline-offset: 2px; }
+
+/* busca */
+.inv-busca-rotulo { display: block; font-size: 14px; color: var(--suave); margin-bottom: 4px; }
+input[type=search].inv-busca {
+  display: block; width: 100%; box-sizing: border-box; min-height: 48px; padding: 8px 12px; font-size: 18px !important;
+  border: 1px solid var(--borda-forte); border-radius: 8px; background: var(--superficie); color: var(--texto);
+}
+.inv-busca:focus-visible { outline: 2px solid var(--primaria); outline-offset: 1px; }
+.inv-resultados .campo-itens { margin: 10px 0 0; }
+.inv-res { min-height: 64px; }
+.inv-res .selo { align-self: flex-start; }
+.inv-dica { font-size: 14px; margin: 6px 0; }
+
+/* cadastro */
+.inv-visto { margin: 2px 0 10px; font-size: 14px; }
+.inv-form { margin-top: 6px; }
+.inv-campos { border: 0; padding: 0; margin: 0; min-width: 0; }
+.inv-campos > label { display: block; font-size: 14px; color: var(--suave); margin-top: 14px; }
+.inv-campos input, .inv-campos select, .inv-campos textarea, .inv-ip-manual input {
+  display: block; width: 100%; box-sizing: border-box; margin-top: 4px; min-height: 48px; padding: 8px 12px; font: inherit;
+  font-size: 17px !important; color: var(--texto); background: var(--superficie);
+  border: 1px solid var(--borda-forte); border-radius: 8px;
+}
+.inv-campos textarea { min-height: 64px; }
+.inv-campos input:focus-visible, .inv-campos select:focus-visible, .inv-campos textarea:focus-visible, .inv-ip-manual input:focus-visible {
+  outline: 2px solid var(--primaria); outline-offset: 1px;
+}
+.inv-rotulo { display: block; font-size: 14px; color: var(--suave); margin: 14px 0 4px; }
+.inv-campos .campo-modo { margin: 0; }
+.inv-chips-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.inv-chips-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.inv-campos .campo-modo .chip { padding-inline: 6px; }
+.inv-chips-imp { gap: 8px; }
+.inv-chip-imp { min-height: 44px; font-size: 15px; padding: 6px 14px; }
+.inv-chip-imp small { font-weight: 400; opacity: .8; }
+.inv-ip { grid-template-columns: 74px minmax(0, 1fr); }
+.inv-ip-manual { margin-top: 10px; }
+.inv-ip-manual > summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; color: var(--primaria); }
+.inv-ip-manual label { display: block; font-size: 14px; color: var(--suave); }
+.inv-nota { margin: 12px 0; font-size: 14px; }
+
+.inv-alerta { margin: 10px 0 0; }
+
+@media (max-width: 600px) {
+  .inv-chips-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* bloco de IPs por sala */
+.inv-bloco { display: block; font-size: 13px; margin-top: 2px; }
+.inv-ip-origem { margin: 6px 0 0; font-weight: 600; color: var(--texto, inherit); }
+.inv-sala-bloco-campos { border: 1px solid var(--borda, #ddd); border-radius: 8px; padding: 8px 12px 4px; margin: 10px 0; }
+.inv-sala-bloco-campos > legend { padding: 0 4px; font-weight: 600; }

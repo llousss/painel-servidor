@@ -1,4 +1,4 @@
-"""Volta automática quando a atualização falha (tarefa 7 de docs/melhorias-painel.md).
+"""Volta automática quando a atualização falha.
 
 Nada toca serviço real: repositório git local como "origin", preparar-servico.ps1 trocado por um
 script de teste que falha conforme a versão (arquivo VERSAO) e o id do serviço.

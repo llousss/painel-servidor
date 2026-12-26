@@ -18,6 +18,9 @@
   painel, com os dados já copiados da produção), na porta_teste com env_teste, início Manual e logs em
   C:\Servicos\logs\<id>-teste. Não mexe no serviço de produção nem copia nada do legado.
 
+  -NaoIniciar (usado pelo painel ao atualizar/voltar um sistema que estava parado de propósito):
+  reinstala o serviço, mas não o inicia nem confere a porta.
+
 .EXAMPLE
   .\preparar-servico.ps1 -Id cadastro-nf -Modo teste
 .EXAMPLE
@@ -33,7 +36,8 @@ param(
     [switch]$AtualizarDados,
     [switch]$SemDependencias,
     [switch]$SomenteDependencias,
-    [ValidateSet('producao', 'homologacao')][string]$Instancia = 'producao'
+    [ValidateSet('producao', 'homologacao')][string]$Instancia = 'producao',
+    [switch]$NaoIniciar
 )
 
 $ErrorActionPreference = 'Stop'
@@ -214,6 +218,12 @@ if (-not (Test-Path $wrapper) -or (Get-FileHash $wrapper).Hash -ne (Get-FileHash
 }
 [System.IO.File]::WriteAllText((Join-Path $svcDir "$svcId.xml"), $xml, (New-Object System.Text.UTF8Encoding $false))
 
+if ($NaoIniciar) {
+    Passo "Instalando $svcId ($(if ($homolog) { 'homologação' } else { $Modo })), sem iniciar"
+    Nativo $wrapper @('install')
+    Write-Host "OK: $svcId instalado e mantido parado (-NaoIniciar)" -ForegroundColor Green
+    exit 0
+}
 Passo "Instalando e iniciando $svcId ($(if ($homolog) { 'homologação' } else { $Modo }))"
 Nativo $wrapper @('install')
 Nativo $wrapper @('start')

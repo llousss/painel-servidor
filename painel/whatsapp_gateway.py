@@ -1,10 +1,11 @@
 """Aba WhatsApp: cliente da API interna do WPP-GATEWAY (repositório wpp-gateway, porta 8016, só 127.0.0.1).
 
 O painel não fala com a Meta nem com o banco do ERP: tudo passa pelo serviço, que guarda os eventos do webhook
-(SQLite, 30 dias), lê as perguntas das 3 h (SP_AVISO_V2_PERGUNTAS_ABERTAS), registra a resposta manual
-(SP_AVISO_V2_PERGUNTA_RESPOSTA com ORIGEM 'PAINEL'), guarda áudios/fotos recebidos e manda o texto do chat (Conversas).
-O serviço exige o token WPP_PAINEL_TOKEN (mesmo valor no .env dos dois lados) e recusa pedido que veio pelo túnel da
-Cloudflare. O telefone completo nunca chega ao painel: as conversas têm um id do serviço.
+(SQLite, 30 dias), lê as perguntas ao motorista de 1 h, 2 h e 3 h (SP_AVISO_V2_PERGUNTAS_ABERTAS), registra a
+resposta manual (SP_AVISO_V2_PERGUNTA_RESPOSTA com ORIGEM 'PAINEL'), guarda áudios/fotos recebidos e manda o texto do
+chat (Conversas).
+O serviço exige o token WPP_PAINEL_TOKEN (mesmo valor no .env dos dois lados) e recusa pedido que veio de fora por
+um túnel ou proxy. O telefone completo nunca chega ao painel: as conversas têm um id do serviço.
 
 Endereço: http://127.0.0.1:<porta do servicos.json> ou WPP_GATEWAY_URL (só http://127.0.0.1|localhost:<porta>,
 ex.: a porta_teste 18016 ao testar o painel na máquina de desenvolvimento).
@@ -13,6 +14,7 @@ import http.client
 import json
 import os
 import re
+from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
 import config
@@ -120,13 +122,67 @@ def conversas(limite=100):
     return _pedir('GET', '/interno/conversas', params={'limite': limite})
 
 
-def conversa(id_conversa):
-    return _pedir('GET', f'/interno/conversas/{int(id_conversa)}')
+def conversa(id_conversa, limite=300):
+    return _pedir('GET', f'/interno/conversas/{int(id_conversa)}', params={'limite': limite})
 
 
 def enviar(id_conversa, texto, usuario):
     return _pedir('POST', f'/interno/conversas/{int(id_conversa)}/mensagens', corpo={'texto': texto, 'usuario': usuario},
                   timeout=25)
+
+
+# ---------------------------------------------------------------- mensagens que não chegaram
+
+LOTE_FALHAS = 500   # máximo do serviço por pedido
+PAGINAS_FALHAS = 12
+_RE_PERGUNTA = re.compile(r'^((?:lembrete da )?pergunta \d+)\b')
+
+
+def _coletar(corte, **filtros):
+    """Eventos de `corte` (datetime) para cá, dos mais novos para os mais antigos: (lista, veio tudo?). O filtro
+    `desde` do serviço é por dia inteiro; a hora é cortada aqui."""
+    lista, antes = [], None
+    for _ in range(PAGINAS_FALHAS):
+        pagina = eventos(desde=corte.date().isoformat(), limite=LOTE_FALHAS, antes_id=antes, **filtros).get('eventos') or []
+        lista += pagina
+        if len(pagina) < LOTE_FALHAS:
+            return [ev for ev in lista if str(ev.get('quando') or '') >= corte.isoformat()], True
+        antes = pagina[-1]['id']
+    return [ev for ev in lista if str(ev.get('quando') or '') >= corte.isoformat()], False
+
+
+def falhas(horas=24, agora=None):
+    """Mensagens que não chegaram, uma linha por mensagem: as que a Meta não entregou (status failed) e as que ela
+    recusou no envio (inclusive as dos bots). A pergunta ao motorista é tentada até 3 vezes e cada recusa é um evento:
+    aqui vale uma só (`tentativas_envio`), e a que saiu numa nova tentativa não conta.
+    Devolve (lista, veio tudo?), sem filtro de perfil: quem chama aplica filtrar_evento."""
+    corte = (agora or datetime.now()).replace(microsecond=0) - timedelta(hours=horas)
+    status, tudo_status = _coletar(corte, categoria='status', tipo='failed')
+    envios, tudo_envios = _coletar(corte, categoria='envio')
+    por_wamid = {ev['wamid']: ev for ev in envios if ev.get('wamid')}
+    lista, vistos = [], set()
+    for ev in status:
+        if ev.get('wamid') in vistos:
+            continue
+        if ev.get('wamid'):
+            vistos.add(ev['wamid'])
+        # o status não diz do que é a mensagem: completa com o envio dela
+        envio = por_wamid.get(ev.get('wamid')) or {}
+        extra = {k: envio[k] for k in ('handler', 'template', 'referencia', 'destinatario', 'nome_contato', 'placa', 'texto')
+                 if envio.get(k) and not ev.get(k)}
+        lista.append({**ev, **extra})
+    recusadas = {}
+    for ev in envios:  # do mais novo para o mais antigo: a última tentativa manda
+        m = _RE_PERGUNTA.match(ev.get('texto') or '') if ev.get('handler') == 'pergunta_raio' else None
+        chave = m.group(1) if m else f"id{ev['id']}"
+        if chave in recusadas:
+            if recusadas[chave] and ev.get('resultado') != 'ENVIADA':
+                recusadas[chave]['tentativas_envio'] += 1
+        else:
+            recusadas[chave] = None if ev.get('resultado') == 'ENVIADA' else {**ev, 'tentativas_envio': 1}
+    lista += [ev for ev in recusadas.values() if ev]
+    lista.sort(key=lambda ev: (str(ev.get('quando') or ''), ev['id']), reverse=True)
+    return lista, tudo_status and tudo_envios
 
 
 # Arquivo recebido (áudio, foto...): o gateway baixa da Meta na hora se ainda não tinha. Tipos que o navegador mostra na
@@ -149,7 +205,11 @@ def midia(id_evento):
 # Evento para o perfil leitura: lista BRANCA (campo novo do serviço, como o nome do perfil do WhatsApp, só aparece
 # para leitura se for incluído aqui de propósito). Fora dela: telefone_final, texto, contexto, nome_perfil...
 CAMPOS_EVENTO_LEITURA = ('id', 'quando', 'quando_meta', 'categoria', 'tipo', 'origem', 'wamid', 'payload', 'handler',
-                         'resultado', 'erro', 'estado', 'tentativas')
+                         'resultado', 'erro', 'estado', 'tentativas',
+                         # envio avisado pelos bots: o modelo e do que se trata ("Programação 123"); o nome do
+                         # motorista (nome_contato), a placa e os parâmetros do modelo ficam fora
+                         'template', 'referencia', 'destinatario',
+                         'tentativas_envio')  # falhas(): quantas vezes a pergunta foi recusada
 CAMPOS_PESSOAIS_PERGUNTA = ('NOME_MOTORISTA', 'TEXTO_RESPOSTA', 'TELEFONE_FINAL')
 
 

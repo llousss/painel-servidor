@@ -3,3 +3,5 @@ waitress
 python-dotenv
 psutil
 pyodbc
+google-auth
+requests

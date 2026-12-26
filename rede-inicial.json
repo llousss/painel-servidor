@@ -1,0 +1,31 @@
+{
+  "_comentario": "Plano inicial fictício da aba Rede do painel (rede.py). Lido UMA vez, com o banco vazio; depois disso vale o que está no painel. Números = último octeto da sub-rede do servicos.json (rede.sub_rede). Endereços da faixa 203.0.113.0/24, reservada para documentação.",
+  "faixas": [
+    {"inicio": 1, "fim": 2, "nome": "Roteador e access point", "tipo": "fixo", "cor": "rosa", "obs": "Gateway, DNS e Wi-Fi."},
+    {"inicio": 3, "fim": 22, "nome": "Folga", "tipo": "reservado", "cor": "oliva", "obs": "Livre de propósito, para crescer sem mexer nas outras faixas."},
+    {"inicio": 23, "fim": 42, "nome": "Equipamentos fixos", "tipo": "fixo", "cor": "roxo", "obs": "Câmeras, relógio de ponto, TVs e outros aparelhos que precisam de endereço conhecido."},
+    {"inicio": 43, "fim": 52, "nome": "Impressoras", "tipo": "fixo", "cor": "teal", "obs": "IP fixo no próprio aparelho. Nos PCs: porta TCP/IP pelo IP."},
+    {"inicio": 53, "fim": 92, "nome": "PCs com IP fixo", "tipo": "fixo", "para_pcs": true, "cor": "verde", "obs": "O inventário recomenda o IP de cada PC a partir daqui."},
+    {"inicio": 93, "fim": 97, "nome": "Servidores", "tipo": "fixo", "cor": "indigo", "obs": "Servidor de aplicações e reservas."},
+    {"inicio": 98, "fim": 102, "nome": "PCs com IP fixo (sobra)", "tipo": "fixo", "para_pcs": true, "cor": "verde", "obs": "Continuação da faixa dos PCs, depois dos servidores."},
+    {"inicio": 103, "fim": 107, "nome": "Infraestrutura", "tipo": "fixo", "cor": "rosa", "obs": "Switches, access points e ponte de rede."},
+    {"inicio": 108, "fim": 254, "nome": "DHCP: notebooks, celulares e visitantes", "tipo": "dhcp", "cor": "azul", "obs": "Faixa que o roteador entrega sozinho. Nada fixo aqui."}
+  ],
+  "ips": [
+    {"ip": 1, "nome": "Roteador (gateway e DNS)", "categoria": "Rede", "mac": "00:53:01:aa:0d:04", "metodo": "aparelho", "obs": "Servidor DHCP da rede."},
+    {"ip": 2, "nome": "Access point Wi-Fi", "categoria": "Rede", "mac": "00:53:02:aa:0e:05", "metodo": "aparelho", "obs": "Rede sem fio."},
+    {"ip": 43, "nome": "FINANCEIRO", "categoria": "Impressora", "mac": "30:8d:99:aa:0a:01", "metodo": "aparelho", "situacao": "planejado", "obs": "Sai do .134 na migração de IPs."},
+    {"ip": 44, "nome": "OPERACIONAL", "categoria": "Impressora", "metodo": "aparelho", "situacao": "planejado", "obs": "Sai do .140 na migração de IPs. Anotar o MAC na troca."},
+    {"ip": 45, "nome": "RH", "categoria": "Impressora", "mac": "30:8d:99:aa:0b:02", "metodo": "aparelho", "situacao": "planejado", "obs": "Hoje no DHCP (.239): fixar no próprio aparelho."},
+    {"ip": 63, "nome": "Notebook do TI (Wi-Fi)", "categoria": "Notebook", "metodo": "aparelho", "obs": "IP fixo no Wi-Fi."},
+    {"ip": 92, "nome": "Notebook do TI (cabo)", "categoria": "Notebook", "metodo": "aparelho", "obs": "IP fixo na placa de rede."},
+    {"ip": 93, "nome": "SERVIDOR", "categoria": "Servidor", "metodo": "aparelho", "obs": "Painel e sistemas internos."},
+    {"ip": 106, "nome": "Ponte de rede", "categoria": "Rede", "mac": "00:53:03:aa:0c:03", "metodo": "aparelho", "obs": "Liga dois trechos da rede."}
+  ],
+  "_migracoes": "Itens da tela Migração de IPs (rede_migracao.py), lidos UMA vez com a tabela vazia. ip_novo/ip_antigo = último octeto; o MAC vem do cadastro do ip_novo acima.",
+  "migracoes": [
+    {"nome": "FINANCEIRO", "ip_antigo": 134, "ip_novo": 43, "modelo": "hp_laserjet", "extras": ["wifi", "wifi_direct", "relatorio"]},
+    {"nome": "OPERACIONAL", "ip_antigo": 140, "ip_novo": 44, "modelo": "hp_laserjet", "extras": ["relatorio"]},
+    {"nome": "RH", "ip_antigo": 239, "antigo_dhcp": true, "ip_novo": 45, "modelo": "hp_laserjet", "extras": ["relatorio"]}
+  ]
+}

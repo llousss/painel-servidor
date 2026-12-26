@@ -15,6 +15,7 @@ import backup
 import config
 import contas
 import notificacoes
+import rede_impressoras
 import relatorio
 import tarefas
 
@@ -49,12 +50,14 @@ class Agenda:
             time.sleep(INTERVALO)
 
     def _ocupado(self, s):
-        """Tarefa que mexe na produção do sistema (homologar/descartar só mexem na cópia de teste)."""
-        t = self.fila.ativa_para(f"servico:{s['id']}") or self.fila.ativa_para(f"repo:{s['repo']}")
-        return bool(t) and t['tipo'] not in ('homologar', 'descartar')
+        """Tarefa rodando agora que mexe na produção do sistema (homologar/descartar só mexem na cópia de
+        teste). Só "na fila" não conta: o sistema pode estar fora do ar esperando um deploy de 45 min."""
+        alvos = (f"servico:{s['id']}", f"repo:{s['repo']}")
+        return self.fila.rodando_para(alvos, ignorar_tipos=tarefas.SO_TESTE) is not None
 
-    def condicoes(self, agora):
-        snap = self.mon.instantaneo()
+    def condicoes(self, agora, snap=None, tela=False):
+        """Condições dos alertas (e-mail) e, com `tela`, a base do "Precisa de atenção" (atencao.py)."""
+        snap = snap or self.mon.instantaneo()
         if not snap.get('atualizado'):
             return None
         c = alertas_mod.cfg()
@@ -62,7 +65,11 @@ class Agenda:
         tok = alertas_mod.token_github(c, agora.date())
         if tok:
             extras.append(tok)
-        return alertas_mod.condicoes(snap, config.servicos(), config.externos(), self._ocupado, c, agora, extras)
+        try:
+            extras += rede_impressoras.condicoes(agora)
+        except Exception:  # noqa: BLE001 (falha aqui não pode calar os outros alertas)
+            log.exception('Falha ao avaliar as impressoras')
+        return alertas_mod.condicoes(snap, config.servicos(), config.externos(), self._ocupado, c, agora, extras, tela=tela)
 
     def ciclo(self, agora=None):
         agora = agora or datetime.now()

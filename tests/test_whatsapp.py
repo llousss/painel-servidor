@@ -7,10 +7,12 @@ Rodar da raiz do repositório, com o Python da venv do painel:
 """
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
 import unittest
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -25,6 +27,7 @@ import app as painel  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # apoio.py
 from apoio import logar  # noqa: E402
 import contas  # noqa: E402
+import menu  # noqa: E402
 import tarefas  # noqa: E402
 import whatsapp_gateway  # noqa: E402
 
@@ -33,9 +36,10 @@ EVENTO = {'id': 9, 'quando': '2026-10-20T03:10:00', 'categoria': 'mensagem', 'ti
           'wamid': 'wamid.X', 'contexto': 'wamid.CTX', 'telefone_final': '0000', 'payload': None,
           'texto': 'já descarreguei', 'nome_perfil': 'Zé da Silva', 'handler': 'pergunta_raio', 'resultado': 'REGISTRADA', 'erro': None,
           'estado': 'ok', 'tentativas': 1}
-PERGUNTA = {'ID': 5, 'CODVEI': 'ABC1D23', 'TIPO_OPERACAO': 'DESCARGA', 'RAZSOC_CLIENTE': 'RHODIA',
+PERGUNTA = {'ID': 5, 'CODVEI': 'ABC1D23', 'TIPO_OPERACAO': 'DESCARGA', 'RAZSOC_CLIENTE': 'CLIENTE A',
             'NOME_MOTORISTA': 'JOSE DA SILVA', 'TELEFONE_FINAL': '0000', 'STATUS': 'E', 'RESPOSTA': None,
-            'TEXTO_RESPOSTA': None, 'PODE_RESPONDER_PAINEL': True, 'ALERTA_3H': 'W', 'ALERTA_SAIDA': 'P', 'GRUPOS': 1}
+            'TEXTO_RESPOSTA': None, 'PODE_RESPONDER_PAINEL': True, 'ALERTA_3H': 'P', 'ALERTA_SAIDA': 'P', 'GRUPOS': 1,
+            'HORA': 2, 'ID_VISITA': 3, 'PRAZO_RESPOSTA': '2026-11-23T10:30:00', 'ALERTA_HORA': 'W'}
 
 
 class Base(unittest.TestCase):
@@ -45,13 +49,19 @@ class Base(unittest.TestCase):
         p = mock.patch.dict(os.environ, {'PAINEL_RAIZ': tmp.name})
         p.start()
         self.addCleanup(p.stop)
-        self.chamadas = {'eventos': [], 'responder': [], 'enviar': []}
+        self.chamadas = {'eventos': [], 'responder': [], 'enviar': [], 'conversa': []}
+        self.relogio, self.quantos = 0, 1
         self.resultado = 'REGISTRADA'
         self.midia = (b'OggS...', 'audio/ogg')
 
         def enviar(cid, texto, usuario):
             self.chamadas['enviar'].append((cid, texto, usuario))
             return {'ok': True, 'id': 12}
+
+        def conversa(cid, limite=300):
+            self.chamadas['conversa'].append((cid, limite))
+            self.relogio += 1
+            return {'id': cid, 'eventos': [dict(EVENTO)] * self.quantos, 'janela_aberta': True, 'agora': self.relogio}
 
         def eventos(**filtros):
             self.chamadas['eventos'].append(filtros)
@@ -65,7 +75,7 @@ class Base(unittest.TestCase):
                         ('saude', lambda: {'modo_validacao': True, 'eventos_24h': {'falhas_entrega': 1}}),
                         ('templates', lambda forcar=False: {'templates': [{'nome': 'alerta_tempo_cliente'}]}),
                         ('conversas', lambda limite=100: {'conversas': [{'id': 3, 'telefone_final': '0000'}]}),
-                        ('conversa', lambda cid: {'id': cid, 'eventos': [dict(EVENTO)], 'janela_aberta': True}),
+                        ('conversa', conversa),
                         ('enviar', enviar), ('midia', lambda eid: self.midia)):
             p = mock.patch.object(whatsapp_gateway, nome, f)
             p.start()
@@ -89,7 +99,7 @@ class TestPerfis(Base):
             c = self.cliente(perfil)
             self.assertIn(b'data-aba="whatsapp"', c.get('/').data)
             for rota in ('/api/whatsapp/resumo', '/api/whatsapp/eventos', '/api/whatsapp/perguntas',
-                         '/api/whatsapp/templates'):
+                         '/api/whatsapp/falhas', '/api/whatsapp/templates'):
                 self.assertEqual(c.get(rota).status_code, 200, (perfil, rota))
 
     def test_sem_login_nao_ve_nada(self):
@@ -110,6 +120,9 @@ class TestPerfis(Base):
         for campo in ('NOME_MOTORISTA', 'TEXTO_RESPOSTA', 'TELEFONE_FINAL'):
             self.assertNotIn(campo, p['perguntas'][0])
         self.assertFalse(p['pode_responder'])
+        # hora, visita, prazo e o alerta daquela hora não são pessoais: leitura também vê
+        self.assertEqual({k: p['perguntas'][0][k] for k in ('HORA', 'ID_VISITA', 'PRAZO_RESPOSTA', 'ALERTA_HORA')},
+                         {'HORA': 2, 'ID_VISITA': 3, 'PRAZO_RESPOSTA': '2026-11-23T10:30:00', 'ALERTA_HORA': 'W'})
         self.assertNotIn('0000', json.dumps(p) + json.dumps(d))
         self.assertNotIn('Zé', json.dumps(d, ensure_ascii=False))
 
@@ -123,6 +136,17 @@ class TestPerfis(Base):
         p = c.get('/api/whatsapp/perguntas').get_json()
         self.assertEqual(p['perguntas'][0]['NOME_MOTORISTA'], 'JOSE DA SILVA')
         self.assertTrue(p['pode_responder'])
+
+    def test_envio_de_bot_para_leitura_mostra_o_modelo_e_esconde_motorista_e_placa(self):
+        import whatsapp_gateway
+        ev = {**EVENTO, 'categoria': 'envio', 'handler': 'prog_veic', 'template': 'v2_prog_veic',
+              'referencia': 'Programação 123', 'destinatario': 'motorista', 'nome_contato': 'JOAO DA SILVA',
+              'codigo_contato': '77', 'placa': 'ABC1D23', 'parametros': {'cabecalho': [], 'corpo': ['JOAO']}}
+        leitura = whatsapp_gateway.filtrar_evento(dict(ev), False)
+        self.assertEqual((leitura['template'], leitura['referencia']), ('v2_prog_veic', 'Programação 123'))
+        for campo in ('nome_contato', 'codigo_contato', 'placa', 'parametros', 'texto', 'telefone_final'):
+            self.assertNotIn(campo, leitura)
+        self.assertEqual(whatsapp_gateway.filtrar_evento(dict(ev), True)['nome_contato'], 'JOAO DA SILVA')
 
     def test_filtros_invalidos(self):
         c = self.cliente('admin')
@@ -168,6 +192,34 @@ class TestRespostaManual(Base):
         self.assertIn('já tinha resposta', r.get_json()['erro'])
         self.assertIn('resultado=JA_RESPONDIDA', contas.auditoria(login='teste-operador')[0]['detalhe'])
 
+    def test_prazo_encerrado_e_expirada_explicam_o_motivo(self):
+        c = self.cliente('operador')
+        self.resultado = 'PRAZO_ENCERRADO'
+        r = self.responder(c)
+        self.assertEqual((r.status_code, r.get_json()['resultado']), (409, 'PRAZO_ENCERRADO'))
+        self.assertIn('Prazo encerrado: passou o prazo da pergunta das 3 h', r.get_json()['erro'])
+        self.assertIn('a cobrança segue pelo raio', r.get_json()['erro'])
+        self.assertNotIn('O banco devolveu', r.get_json()['erro'])
+        self.assertIn('resultado=PRAZO_ENCERRADO', contas.auditoria(login='teste-operador')[0]['detalhe'])
+        self.resultado = 'EXPIRADA'
+        r = self.responder(c)
+        self.assertEqual(r.status_code, 409)
+        self.assertIn('mais de 24 h', r.get_json()['erro'])
+        self.resultado = 'NOVO_CODIGO'  # código que o painel ainda não conhece: mostra como veio
+        self.assertIn('O banco devolveu NOVO_CODIGO', self.responder(c).get_json()['erro'])
+
+    def test_tela_conhece_os_resultados_e_o_lembrete(self):
+        # cada resultado com texto no app.py tem selo no JS; o envio do lembrete aparece como "Lembrete"
+        js = (Path(painel.app.static_folder) / 'painel-whatsapp.js').read_text(encoding='utf-8')
+        for codigo in painel.RESULTADOS_RESPOSTA:
+            self.assertIn(f'{codigo}: [', js, codigo)
+        self.assertIn("lembrete_raio: 'Lembrete'", js)
+        self.assertIn('ALERTA_HORA', js)
+        self.assertIn('PRAZO_RESPOSTA', js)
+        # Estados da hora sem resposta (sem e-mail) e pergunta que não chegou ao motorista (aviso interno)
+        self.assertIn("S: ['sem resposta: sem e-mail ao cliente'", js)
+        self.assertIn("I: ['pergunta não chegou: aviso só interno'", js)
+
     def test_servico_fora_do_ar_vira_503_em_json(self):
         def fora(*a, **k):
             raise whatsapp_gateway.ErroGateway('Serviço WPP-GATEWAY não respondeu na porta 8016 (ConnectionRefusedError).')
@@ -186,6 +238,33 @@ class TestRespostaManual(Base):
         self.assertEqual(d['erro'], 'sem resposta')
         self.assertIsNone(d['gateway'])
         self.assertTrue(d['cadastrado'])
+
+
+class TestTela(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        estatico = Path(painel.app.static_folder)
+        cls.html = (estatico.parent / 'templates' / 'index.html').read_text(encoding='utf-8')
+        cls.js = (estatico / 'painel-whatsapp.js').read_text(encoding='utf-8')
+
+    def test_ids_usados_no_js_existem_na_pagina(self):
+        usados = set(re.findall(r"""\$\(['"`]#([a-z][\w-]*)""", self.js))
+        self.assertGreater(len(usados), 30)
+        # os ids do menu lateral são montados no lateral.html (n-<aba>, aba-botao-<aba>)
+        na_pagina = set(re.findall(r'id="([\w-]+)"', self.html)) | {f'n-{aba}' for aba in menu.PADRAO}
+        self.assertEqual(sorted(usados - na_pagina - {'wpp-aba-', 'wpp-chips-'}), [])
+
+    def test_abas_e_paineis_se_apontam(self):
+        abas = re.findall(r'id="(wpp-aba-\w+)" aria-controls="(wpp-sub-\w+)"', self.html)
+        self.assertEqual(len(abas), 4)
+        for aba, painel in abas:
+            self.assertRegex(self.html, rf'id="{painel}" role="tabpanel" aria-labelledby="{aba}"')
+
+    def test_todo_codigo_da_meta_tem_motivo_e_o_que_fazer(self):
+        tabela = self.js.split('const WPP_ERROS_META = {')[1].split('\n};')[0]
+        linhas = re.findall(r"^  (\d+): \['([^']+)', '([^']+)'(, true)?\],\r?$", tabela, re.M)
+        self.assertEqual(len(linhas), len([x for x in tabela.splitlines() if x.strip()]))
+        self.assertTrue({'131026', '131047', '131049'} <= {x[0] for x in linhas})
 
 
 class TestConversas(Base):
@@ -241,6 +320,140 @@ class TestConversas(Base):
         self.assertEqual(r.mimetype, 'application/octet-stream')
         self.assertIn('attachment', r.headers['Content-Disposition'])
         r.close()
+
+
+class TestLeituraLeve(Base):
+    """ETag/304, gzip e o limite da conversa: o que a tela relê a cada poucos segundos."""
+    ROTA = '/api/whatsapp/conversas/3'
+
+    def test_sem_novidade_responde_304_sem_corpo(self):
+        c = self.cliente('operador')
+        r = c.get(self.ROTA)
+        etag = r.headers['ETag']
+        self.assertEqual(r.headers['Cache-Control'], 'no-store')  # dado pessoal: nunca no cache do navegador
+        r2 = c.get(self.ROTA, headers={'If-None-Match': etag})  # `agora` mudou, o resto não
+        self.assertEqual((r2.status_code, r2.data, r2.headers['Cache-Control']), (304, b'', 'no-store'))
+        self.quantos = 2
+        r3 = c.get(self.ROTA, headers={'If-None-Match': etag})
+        self.assertEqual((r3.status_code, len(r3.get_json()['eventos'])), (200, 2))
+        self.assertNotEqual(r3.headers['ETag'], etag)
+
+    def test_304_nao_passa_por_cima_do_perfil(self):
+        etag = self.cliente('operador').get(self.ROTA).headers['ETag']
+        self.assertEqual(self.cliente('leitura').get(self.ROTA, headers={'If-None-Match': etag}).status_code, 403)
+        # a mesma lista tem outro ETag para quem não vê dados pessoais
+        rota = '/api/whatsapp/eventos'
+        etag = self.cliente('operador').get(rota).headers['ETag']
+        r = self.cliente('leitura').get(rota, headers={'If-None-Match': etag})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn('texto', r.get_json()['eventos'][0])
+
+    def test_gzip_so_para_quem_aceita_e_resposta_grande(self):
+        import gzip
+        c = self.cliente('operador')
+        self.quantos = 40
+        r = c.get(self.ROTA, headers={'Accept-Encoding': 'gzip, deflate'})
+        self.assertEqual(r.headers['Content-Encoding'], 'gzip')
+        self.assertEqual(len(json.loads(gzip.decompress(r.data))['eventos']), 40)
+        self.assertEqual(int(r.headers['Content-Length']), len(r.data))
+        self.assertNotIn('Content-Encoding', c.get(self.ROTA).headers)
+        self.quantos = 0
+        self.assertNotIn('Content-Encoding', c.get(self.ROTA, headers={'Accept-Encoding': 'gzip'}).headers)
+
+    def test_limite_da_conversa(self):
+        c = self.cliente('operador')
+        for pedido in ('', '?limite=30', '?limite=9999', '?limite=0', '?limite=x'):
+            self.assertEqual(c.get(self.ROTA + pedido).status_code, 200)
+        self.assertEqual([n for _, n in self.chamadas['conversa']], [300, 30, 500, 1, 300])
+
+
+class TestFalhas(unittest.TestCase):
+    """whatsapp_gateway.falhas: uma linha por mensagem que não chegou."""
+    AGORA = datetime(2026, 12, 23, 10, 0, 0)
+
+    def setUp(self):
+        self.base, self.pedidos = [], []
+
+        def eventos(categoria=None, tipo=None, desde=None, antes_id=None, limite=100):
+            self.pedidos.append((categoria, tipo, desde, antes_id))
+            r = [e for e in self.base if e['categoria'] == categoria and (not tipo or e['tipo'] == tipo)
+                 and e['quando'] >= desde and (not antes_id or e['id'] < antes_id)]
+            return {'eventos': sorted(r, key=lambda e: -e['id'])[:limite]}
+        p = mock.patch.object(whatsapp_gateway, 'eventos', eventos)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def ev(self, quando, categoria, **k):
+        self.base.append({'id': len(self.base) + 1, 'quando': f'2026-12-{quando}', 'categoria': categoria, 'tipo': 'template',
+                          'wamid': None, 'handler': None, 'resultado': None, 'texto': None, 'telefone_final': '0000', **k})
+
+    def falhas(self, horas=24):
+        return whatsapp_gateway.falhas(horas, self.AGORA)
+
+    def test_pergunta_tentada_de_novo_conta_uma_vez(self):
+        p = {'handler': 'pergunta_raio', 'resultado': 'FALHA'}
+        for minuto in (1, 2, 3):
+            self.ev(f'23T09:0{minuto}:00', 'envio', texto='pergunta 41 (2h) · ABC1D23 · coleta', erro=f'erro {minuto}', **p)
+        lista, completo = self.falhas()
+        self.assertEqual([(f['tentativas_envio'], f['erro']) for f in lista], [(3, 'erro 3')])
+        self.assertTrue(completo)
+
+    def test_pergunta_que_saiu_na_nova_tentativa_nao_conta(self):
+        self.ev('23T09:01:00', 'envio', handler='pergunta_raio', resultado='FALHA', texto='pergunta 41 (2h) · A · coleta')
+        self.ev('23T09:02:00', 'envio', handler='pergunta_raio', resultado='ENVIADA', texto='pergunta 41 (2h) · A · coleta')
+        # número parecido e o lembrete são outras mensagens
+        self.ev('23T09:03:00', 'envio', handler='pergunta_raio', resultado='FALHA', texto='pergunta 4 (2h) · A · coleta')
+        self.ev('23T09:04:00', 'envio', handler='pergunta_raio', resultado='FALHA', texto='lembrete da pergunta 41 (2h) · coleta')
+        self.assertEqual([f['id'] for f in self.falhas()[0]], [4, 3])
+
+    def test_status_repetido_e_dados_do_envio(self):
+        self.ev('23T08:00:00', 'envio', handler='prog_veic', resultado='ENVIADA', wamid='W1', referencia='Programação 9',
+                template='modelo', nome_contato='JOSE')
+        for _ in range(2):
+            self.ev('23T08:00:05', 'status', tipo='failed', wamid='W1', erro='131026 x', origem='outro')
+        f, = self.falhas()[0]
+        self.assertEqual((f['categoria'], f['handler'], f['referencia'], f['nome_contato']), ('status', 'prog_veic', 'Programação 9', 'JOSE'))
+
+    def test_recusada_de_bot_conta_e_o_corte_e_por_hora(self):
+        self.ev('22T09:59:59', 'envio', handler='sm_envia', resultado='FALHA')
+        self.ev('22T10:00:01', 'envio', handler='sm_envia', resultado='FALHA')
+        self.assertEqual([f['id'] for f in self.falhas()[0]], [2])
+        self.assertEqual(self.pedidos[0], ('status', 'failed', '2026-12-22', None))
+
+    def test_pagina_ate_o_fim_e_avisa_quando_corta(self):
+        for n in range(7):
+            self.ev(f'23T09:00:0{n}', 'envio', handler='chat', resultado='FALHA')
+        with mock.patch.multiple(whatsapp_gateway, LOTE_FALHAS=3):
+            lista, completo = self.falhas()
+            self.assertEqual((len(lista), completo), (7, True))
+            with mock.patch.multiple(whatsapp_gateway, PAGINAS_FALHAS=2):
+                lista, completo = self.falhas()
+                self.assertEqual((len(lista), completo), (6, False))
+
+    def test_leitura_recebe_o_motivo_sem_dados_pessoais(self):
+        self.ev('23T09:01:00', 'envio', handler='pergunta_raio', resultado='FALHA', erro='131026 x', nome_contato='JOSE DA SILVA',
+                placa='ABC1D23', texto='pergunta 41 (2h) · ABC1D23 · coleta')
+        f = whatsapp_gateway.filtrar_evento(self.falhas()[0][0], False)
+        self.assertEqual((f['erro'], f['tentativas_envio']), ('131026 x', 1))
+        for campo in ('nome_contato', 'placa', 'texto', 'telefone_final'):
+            self.assertNotIn(campo, f)
+
+
+class TestRotaFalhas(Base):
+    def test_horas_e_filtro_por_perfil(self):
+        pedidos = []
+
+        def falhas(horas):
+            pedidos.append(horas)
+            return [{**EVENTO, 'erro': '131026 x'}], True
+        with mock.patch.object(whatsapp_gateway, 'falhas', falhas):
+            d = self.cliente('leitura').get('/api/whatsapp/falhas').get_json()
+            self.assertNotIn('0000', json.dumps(d))
+            self.assertNotIn('Zé', json.dumps(d, ensure_ascii=False))
+            self.assertEqual((d['falhas'][0]['erro'], d['completo'], d['ve_pessoal']), ('131026 x', True, False))
+            d = self.cliente('operador').get('/api/whatsapp/falhas?horas=9999').get_json()
+        self.assertEqual(d['falhas'][0]['telefone_final'], '0000')
+        self.assertEqual(pedidos, [24, 168])
 
 
 class _Falso(BaseHTTPRequestHandler):

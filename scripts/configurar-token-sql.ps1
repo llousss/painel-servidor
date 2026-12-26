@@ -3,7 +3,7 @@
   Grava o token de ESCRITA do empresa/sql-empresa para a aba SQL do painel (clona o repositório se faltar).
 
 .DESCRIPTION
-  Rodar no servidor, num PowerShell como Administrador aberto pelo TeamViewer (não por SSH).
+  Rodar no servidor, num PowerShell como Administrador aberto na própria máquina ou por acesso remoto (não por SSH).
 
   Antes, no GitHub (conta com acesso à organização empresa):
     Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token

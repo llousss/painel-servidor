@@ -11,10 +11,12 @@ Bancos SQLite são copiados pela API de backup do SQLite (cópia consistente com
 Cada zip leva um manifest.json com o SHA-256 de cada arquivo; depois de gerar e de copiar para o destino
 (pasta de rede), o zip é conferido de novo (CRC, SHA-256 e PRAGMA integrity_check dos bancos).
 
-Configuração em servicos.json, seção "backup": destino (\\\\maquina\\pasta), horario, manter, manter_local,
+Configuração em servicos.json, seção "backup": destino (\\\\maquina\\pasta), horario, manter (diários no
+destino), manter_semanais (além dos diários, o mais novo de cada semana), manter_local,
 max_mb_arquivo, ignorar. Credencial da pasta de rede (se precisar) no .env: BACKUP_USUARIO e BACKUP_SENHA.
+Google Drive (no lugar da pasta de rede ou junto com ela): BACKUP_DRIVE_PASTA no .env (ver drive.py).
 
-ATENÇÃO: o zip contém .env (senhas). A pasta de destino precisa ser restrita à TI.
+ATENÇÃO: o zip contém .env (senhas). A pasta de destino precisa ser restrita ao TI.
 """
 import fnmatch
 import hashlib
@@ -33,11 +35,12 @@ from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
 
 import config
+import drive
 import git_ops
 
 log = logging.getLogger(__name__)
-PADROES = {'ativo': True, 'destino': '', 'horario': '02:00', 'manter': 14, 'manter_local': 3, 'max_mb_arquivo': 500,
-           'ignorar': []}
+PADROES = {'ativo': True, 'destino': '', 'horario': '02:00', 'manter': 7, 'manter_semanais': 4, 'manter_local': 3,
+           'max_mb_arquivo': 500, 'ignorar': []}
 IGNORAR_SEMPRE = ['.git', '.venv', 'venv', '.venv-build', 'node_modules', '__pycache__', '.pytest_cache', '.mypy_cache',
                   '.ruff_cache', 'dist', 'build', '*.pyc', '*.log', '*.tmp', '*.parcial', 'Thumbs.db', 'desktop.ini']
 RE_ARQUIVO = re.compile(r'^backup-\d{8}-\d{6}\.zip$')
@@ -139,6 +142,7 @@ def itens():
     c = cfg()
     raiz = config.raiz()
     lista = []
+    chave_drive = drive.credencial().name.lower()  # a chave do próprio backup não vai para onde ela dá acesso
     for repo in config.repos():
         if repo == config.INFRA_REPO:
             continue
@@ -150,7 +154,7 @@ def itens():
     apps = raiz / 'apps'
     for f in sorted(apps.glob('*')) if apps.is_dir() else []:
         n = f.name.lower()
-        if f.is_file() and (n.endswith('.env') or (n.startswith('credenciais') and n.endswith('.json'))):
+        if f.is_file() and n != chave_drive and (n.endswith('.env') or (n.startswith('credenciais') and n.endswith('.json'))):
             lista.append((f, f'apps/{f.name}'))
     env_painel = config.PAINEL_DIR / '.env'
     if env_painel.is_file():
@@ -321,14 +325,39 @@ def desconectar_rede(unc):
         ctypes.windll.mpr.WNetCancelConnection2W(unc, 0, True)
 
 
-def _limpar(pasta, manter, log, protegido=None):
-    """Deixa só os `manter` zips mais novos (pelo nome, que tem data e hora)."""
+def _a_guardar(nomes, diarios, semanais):
+    """Nomes que ficam: o zip mais novo de cada um dos `diarios` dias mais recentes que têm backup e, antes deles, o
+    mais novo de cada uma das `semanais` semanas (segunda a domingo) seguintes. Conta dias e semanas com backup, não
+    o calendário: com o servidor parado, nada some por idade."""
+    dias = {}
+    for n in sorted(nomes, reverse=True):
+        dias.setdefault(n[7:15], n)  # backup-AAAAMMDD-HHMMSS.zip
+    chaves = list(dias)
+    ficam = {dias[d] for d in chaves[:max(diarios, 1)]}
+
+    def semana(d):
+        return datetime.strptime(d, '%Y%m%d').isocalendar()[:2]
+
+    # semana que já tem cópia entre as diárias não gasta uma vaga semanal
+    cobertas = {semana(d) for d in chaves[:max(diarios, 1)]}
+    novas = {}
+    for d in chaves[max(diarios, 1):]:
+        if semana(d) not in cobertas:
+            novas.setdefault(semana(d), dias[d])
+    return ficam | set(list(novas.values())[:max(semanais, 0)])
+
+
+def _limpar(pasta, manter, log, protegido=None, semanais=None):
+    """Apaga zips antigos (pelo nome, que tem data e hora). Sem `semanais`: ficam os `manter` mais novos. Com
+    `semanais`: ficam os de _a_guardar."""
     if not pasta.is_dir():
         return []
     zips = sorted((f for f in pasta.iterdir() if RE_ARQUIVO.match(f.name)), key=lambda f: f.name, reverse=True)
+    nomes = [f.name for f in zips]
+    ficam = set(nomes[:max(manter, 1)]) if semanais is None else _a_guardar(nomes, manter, semanais)
     apagados = []
-    for f in zips[max(manter, 1):]:
-        if f.name == protegido or not config.dentro_de(pasta, f):
+    for f in zips:
+        if f.name in ficam or f.name == protegido or not config.dentro_de(pasta, f):
             continue
         try:
             f.unlink()
@@ -361,18 +390,22 @@ def tarefa_backup(automatico=False):
             item['teste_local'] = testar_zip(local, ctx.log)
             if not item['teste_local']['ok']:
                 ctx.falhar('O zip gerado não passou na conferência.')
+            envios = []
             if c['destino']:
-                item['copiado'] = _copiar_destino(ctx, local, c, item)
-            else:
-                ctx.log('Sem "destino" no servicos.json (seção backup): o zip ficou só neste servidor.')
+                envios.append(_copiar_destino(ctx, local, c, item))
+            if drive.ligado():
+                envios.append(_enviar_drive(ctx, local, c, item))
+            if not envios:
+                ctx.log('Sem Google Drive (BACKUP_DRIVE_PASTA no .env) nem "destino" no servicos.json: o zip ficou só neste servidor.')
+            item['copiado'] = bool(envios) and all(envios)
             ctx.passo(f"Limpando backups locais (guarda os últimos {c['manter_local']})")
             apagados = _limpar(pasta_local(), c['manter_local'], ctx.log, protegido=nome)
             ctx.log(f"Apagados: {', '.join(apagados)}" if apagados else 'Nada a apagar.')
-            item['ok'] = bool(item['copiado']) or not c['destino']
+            item['ok'] = all(envios)
             if not item['ok']:
                 ctx.falhar(item.get('erro') or 'Backup gerado, mas não foi copiado para o destino.')
             return (f"{nome}: {item['arquivos']} arquivo(s), {item['tamanho'] / 2**20:.1f} MB"
-                    + (f", copiado para {c['destino']}" if item['copiado'] else ' (só local)')
+                    + (f", copiado para {' e '.join(_destinos(c))}" if item['copiado'] else ' (só local)')
                     + (f", {len(manifesto['avisos'])} aviso(s)" if manifesto['avisos'] else ''))
         except Exception as e:
             item['erro'] = item.get('erro') or str(e)
@@ -381,6 +414,39 @@ def tarefa_backup(automatico=False):
             item['segundos'] = round(time.monotonic() - inicio)
             _registrar(item)
     return executar
+
+
+def _destinos(c):
+    return ([c['destino']] if c['destino'] else []) + (['Google Drive'] if drive.ligado() else [])
+
+
+def _enviar_drive(ctx, local, c, item):
+    try:
+        ctx.passo('Enviando para o Google Drive')
+        cliente = drive.Cliente()
+        item['drive_id'] = cliente.enviar(local, ctx.log)
+        ctx.log('Enviado e conferido (tamanho e MD5 iguais aos do arquivo daqui).')
+    except (OSError, drive.Erro) as e:
+        erro = f'Falha ao enviar para o Google Drive: {e}'
+        item['erro'] = f"{item['erro']} | {erro}" if item.get('erro') else erro
+        ctx.log(f'ERRO: {erro}')
+        return False
+    # a cópia de hoje já está lá: falha na limpeza vira aviso, não backup com falha
+    try:
+        ctx.passo(f"Limpando backups antigos no Drive (guarda {c['manter']} diários e {c['manter_semanais']} semanais)")
+        arquivos = [a for a in cliente.listar() if RE_ARQUIVO.match(a['name'])]
+        if item['drive_id'] not in {a['id'] for a in arquivos}:
+            ctx.log('Aviso: a lista do Drive ainda não mostra o arquivo de hoje. Nada foi apagado.')
+            return True
+        ficam = _a_guardar([a['name'] for a in arquivos], c['manter'], c['manter_semanais']) | {local.name}
+        velhos = [a for a in arquivos if a['name'] not in ficam]
+        for a in velhos:
+            cliente.lixeira(a['id'])
+        ctx.log(f"Na lixeira do Drive: {', '.join(a['name'] for a in velhos)}" if velhos else 'Nada a apagar.')
+    except (ValueError, drive.Erro) as e:
+        ctx.log(f'Aviso: não consegui limpar os backups antigos do Drive: {e}')
+        item['avisos'] = (item.get('avisos') or []) + [f'Limpeza do Drive falhou: {e}']
+    return True
 
 
 def _copiar_destino(ctx, local, c, item):
@@ -398,8 +464,8 @@ def _copiar_destino(ctx, local, c, item):
         if not item['teste']['ok']:
             item['erro'] = 'A cópia no destino não passou na conferência.'
             return False
-        ctx.passo(f"Limpando backups antigos no destino (guarda os últimos {c['manter']})")
-        apagados = _limpar(destino, c['manter'], ctx.log, protegido=local.name)
+        ctx.passo(f"Limpando backups antigos no destino (guarda {c['manter']} diários e {c['manter_semanais']} semanais)")
+        apagados = _limpar(destino, c['manter'], ctx.log, protegido=local.name, semanais=c['manter_semanais'])
         ctx.log(f"Apagados: {', '.join(apagados)}" if apagados else 'Nada a apagar.')
         return True
     except (OSError, Erro) as e:
@@ -436,18 +502,30 @@ def tarefa_testar(arquivo):
     def executar(ctx):
         c = cfg()
         unc = conectar_rede(c['destino']) if c['destino'] else None
+        baixado = None
         try:
             caminho = localizar(arquivo)
+            drive_id = next((h.get('drive_id') for h in historico() if h.get('arquivo') == arquivo), None)
+            if not caminho and drive_id and drive.ligado():
+                ctx.passo('Baixando do Google Drive para conferir')
+                caminho = baixado = pasta_local() / f'conferir-{arquivo}.parcial'
+                try:
+                    baixado.parent.mkdir(parents=True, exist_ok=True)
+                    drive.Cliente().baixar(drive_id, baixado)
+                except (OSError, drive.Erro) as e:
+                    ctx.falhar(f'Não consegui baixar {arquivo} do Google Drive: {e}')
             if not caminho:
-                ctx.falhar(f'{arquivo} não foi encontrado no destino nem na pasta local.')
+                ctx.falhar(f'{arquivo} não foi encontrado no destino, no Google Drive nem na pasta local.')
             ctx.passo(f'Conferindo {caminho}')
             r = testar_zip(caminho, ctx.log)
-            r['onde'] = str(caminho)
+            r['onde'] = 'Google Drive' if baixado else str(caminho)
             _atualizar_registro(arquivo, teste=r)
             if not r['ok']:
                 ctx.falhar(f"{arquivo} tem {len(r['erros'])} erro(s): {r['erros'][0]}")
             return f"{arquivo} íntegro: {r['arquivos']} arquivo(s), {r['sqlite_ok']} banco(s) SQLite ok."
         finally:
+            if baixado:
+                baixado.unlink(missing_ok=True)
             desconectar_rede(unc)
     return executar
 
@@ -480,8 +558,8 @@ def condicoes(agora, painel_desde):
     if agora - referencia > ATRASO_ALERTA:
         r.append(('backup-atrasado', condicao('backup', 'alerta', 'Sem backup bem-sucedido há mais de 26 horas' if ok else 'Ainda não há nenhum backup',
                                            'Veja a aba Operação do painel.', lembrete_h=24)))
-    if not c['destino']:
+    if not c['destino'] and not drive.ligado():
         r.append(('backup-so-local', condicao('backup', 'alerta', 'O backup está ficando só no próprio servidor',
-                                           'Configure "destino" (pasta de rede) na seção backup do servicos.json.',
+                                           'Configure o Google Drive (BACKUP_DRIVE_PASTA no .env do painel) ou uma pasta de rede.',
                                            lembrete_h=24 * 7, resolvido=False)))
     return r

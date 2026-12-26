@@ -2,6 +2,7 @@
 {% block corpo %}
 <header class="topo">
   <div class="topo-linha">
+    <button type="button" id="btn-lateral" class="btn-lateral" aria-controls="lateral" aria-expanded="true" aria-label="Menu" title="Abrir ou fechar o menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h16"/></svg></button>
     <div class="marca">
       <img class="marca-icone" src="{{ url_for('static', filename='logo-96.png') }}" alt="" aria-hidden="true">
       <div class="marca-texto">
@@ -16,7 +17,7 @@
     <div class="topo-acoes">
       <button id="btn-verificar" class="btn" title="Buscar agora a última versão de todos os repositórios no GitHub"><span class="so-largo">Verificar </span>GitHub</button>
       <div class="menu">
-        <button id="btn-menu" class="btn icone" aria-haspopup="true" aria-expanded="false" title="Mais opções">⋯</button>
+        <button id="btn-menu" class="btn icone" aria-haspopup="true" aria-expanded="false" title="Mais opções" aria-label="Mais opções">⋯</button>
         <div id="menu-lista" class="menu-lista cartao" hidden>
           {% if usuario %}<div class="menu-quem"><strong>{{ usuario.nome }}</strong><span class="suave">{{ usuario.login }} · {{ nomes_perfil[usuario.perfil] }}</span></div>{% endif %}
           <button id="btn-minha-senha" class="menu-item">Minha senha</button>
@@ -30,42 +31,41 @@
       </div>
     </div>
   </div>
-  <div class="medidores" id="medidores" aria-label="Uso da máquina"></div>
 </header>
-<nav class="abas-barra">
-  <div class="abas" role="tablist">
-    <button class="aba ativa" data-aba="sistemas" role="tab">Visão geral</button>
-    <button class="aba" data-aba="tarefas" role="tab">Tarefas <span id="n-tarefas" class="contador" hidden></span></button>
-    <button class="aba" data-aba="builds" role="tab">Builds ERP web</button>
-    <button class="aba" data-aba="sql" role="tab">SQL <span id="n-sql" class="contador" hidden></span></button>
-    <button class="aba" data-aba="operacao" role="tab">Operação <span id="n-operacao" class="contador" hidden></span></button>
-    <button class="aba" data-aba="whatsapp" role="tab">WhatsApp <span id="n-whatsapp" class="contador" hidden></span></button>
-    <button class="aba so-operador" data-aba="usuarios" role="tab">Usuários ativos <span id="n-usuarios" class="contador" hidden></span></button>
-  </div>
-</nav>
+{% include 'lateral.html' %}
 
+<div id="conexao" class="conexao" role="alert" hidden></div>
+<div id="conteudo" class="conteudo">
 <div id="faixa-tarefa" class="faixa" hidden></div>
 
 <main>
-  <section id="aba-sistemas" class="painel-aba">
-    <div id="resumo" class="resumo"></div>
-    <div id="atencao" class="cartao atencao" hidden></div>
-
-    <div class="barra-filtros">
-      <div class="chips" role="group" aria-label="Filtrar sistemas">
-        <button class="chip ativo" data-filtro="todos">Todos</button>
-        <button class="chip" data-filtro="atencao">Precisam de atenção</button>
-        <button class="chip" data-filtro="atualizacao">Com atualização</button>
-        <button class="chip" data-filtro="criticos">Críticos</button>
-      </div>
-      <input id="busca" type="search" placeholder="Buscar sistema…" aria-label="Buscar sistema" autocomplete="off">
+  <section id="aba-sistemas" class="painel-aba" role="tabpanel" aria-labelledby="aba-botao-sistemas">
+    <div id="vg-numeros" class="cartao vg-numeros" role="group" aria-label="Estado do servidor"></div>
+    <div id="atencao" class="cartao vg-atencao" hidden>
+      <h2><button type="button" id="atencao-topo" class="vg-atencao-topo" aria-expanded="true" aria-controls="atencao-lista">
+        <span id="atencao-resumo" class="vg-atencao-resumo"></span>
+        <svg class="vg-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></h2>
+      <ul id="atencao-lista" class="vg-atencao-lista"></ul>
     </div>
 
-    <div id="grupos"></div>
+    <div class="vg-filtros">
+      <div class="chips" role="group" aria-label="Filtrar sistemas">
+        <button class="chip ativo" data-filtro="todos" aria-pressed="true">Todos</button>
+        <button class="chip" data-filtro="atencao" aria-pressed="false">Com problema</button>
+        <button class="chip" data-filtro="atualizacao" aria-pressed="false">Com atualização</button>
+        <button class="chip" data-filtro="criticos" aria-pressed="false">Críticos</button>
+      </div>
+      <div class="vg-busca">
+        <input id="busca" type="search" placeholder="Buscar sistema…" aria-label="Buscar sistema" aria-keyshortcuts="/" autocomplete="off">
+        <kbd aria-hidden="true">/</kbd>
+      </div>
+    </div>
+
+    <div id="grupos" class="vg-grupos"></div>
     <p id="atualizado" class="suave rodape"></p>
   </section>
 
-  <section id="aba-tarefas" class="painel-aba" hidden>
+  <section id="aba-tarefas" class="painel-aba" role="tabpanel" aria-labelledby="aba-botao-tarefas" hidden>
     <div class="duas-colunas">
       <div class="cartao">
         <div class="cartao-topo topo-historico"><h2>Histórico</h2>
@@ -84,7 +84,7 @@
     </div>
   </section>
 
-  <section id="aba-builds" class="painel-aba" hidden>
+  <section id="aba-builds" class="painel-aba" role="tabpanel" aria-labelledby="aba-botao-builds" hidden>
     <div class="cartao dica">
       <strong>Como publicar no ERP web</strong>
       <ol>
@@ -96,7 +96,7 @@
     <div id="lista-builds" class="grade-builds"></div>
   </section>
 
-  <section id="aba-sql" class="painel-aba" hidden>
+  <section id="aba-sql" class="painel-aba" role="tabpanel" aria-labelledby="aba-botao-sql" hidden>
     <div class="sql-topo">
       <div id="sql-fontes" class="sql-fontes"></div>
       <div class="sql-topo-acoes">
@@ -126,72 +126,116 @@
     <p id="sql-rodape" class="suave rodape"></p>
   </section>
 
-  <section id="aba-operacao" class="painel-aba" hidden>
-    <div class="grade-operacao">
-      <div class="cartao" id="op-alertas"><p class="suave">Carregando…</p></div>
-      <div class="cartao" id="op-backup"><p class="suave">Carregando…</p></div>
-      <div class="cartao" id="op-relatorio"><p class="suave">Carregando…</p></div>
-      <div class="cartao" id="op-servidor"><p class="suave">Carregando…</p></div>
+  <section id="aba-operacao" class="painel-aba" role="tabpanel" aria-labelledby="aba-botao-operacao" hidden>
+    <div>
+      <div class="opr-titulo"><h2>Rotinas</h2><span id="opr-resumo"></span></div>
+      <div id="opr-lista" class="cartao opr-lista"><p class="vazio">Carregando…</p></div>
     </div>
-    <div class="cartao so-admin" id="op-auditoria">
-      <div class="cartao-topo"><div><h2>Auditoria</h2><span class="suave">quem fez o quê no painel (guardada por 400 dias)</span></div>
-        <div class="op-filtros">
+    <div class="so-admin" id="op-auditoria">
+      <div class="opr-aud-topo">
+        <div class="opr-titulo"><h2>Auditoria</h2><span>quem fez o quê no painel, guardado por 400 dias</span></div>
+        <div class="opr-filtros">
           <select id="aud-login" aria-label="Filtrar por usuário"><option value="">Todos os usuários</option></select>
-          <input id="aud-texto" type="search" placeholder="Filtrar ação ou alvo…" aria-label="Filtrar ação ou alvo" autocomplete="off">
-        </div></div>
-      <div id="aud-lista"></div>
+          <input id="aud-texto" type="search" placeholder="Buscar ação ou detalhe…" aria-label="Buscar ação ou detalhe" autocomplete="off">
+        </div>
+      </div>
+      <div id="aud-lista" class="cartao opr-lista"><p class="vazio">Carregando…</p></div>
     </div>
   </section>
 
-  <section id="aba-whatsapp" class="painel-aba" hidden>
-    <div id="wpp-estado" class="wpp-estado"><span class="ponto"></span><span class="suave">Carregando o WPP-GATEWAY…</span></div>
-    <div id="wpp-resumo" class="resumo"></div>
+  <section id="aba-comandos" class="painel-aba" role="tabpanel" aria-labelledby="aba-botao-comandos" hidden>
+    <div class="cmd-layout">
+      <div class="cmd-coluna">
+        <div class="cartao so-admin" id="cmd-terminal">
+          <div class="cartao-topo"><div><h2>Terminal</h2>
+            <span class="suave">PowerShell no servidor, como SYSTEM, a partir de <code id="cmd-raiz">C:\Servicos</code></span></div>
+            <span class="selo erro">só administrador</span></div>
+          <form id="cmd-terminal-form" class="cmd-terminal-corpo">
+            <div id="cmd-terminal-bloqueio" class="caixa alerta" hidden></div>
+            <textarea id="cmd-terminal-texto" rows="4" spellcheck="false" autocapitalize="none" autocomplete="off"
+              placeholder="Ex.: Get-Service empresa-* | Format-Table Name, Status" aria-label="Comando PowerShell"></textarea>
+            <div class="cmd-terminal-barra">
+              <label class="cmd-campo-inline">Tempo limite
+                <select id="cmd-terminal-timeout"></select></label>
+              <span class="suave cmd-dica">Ctrl+Enter executa · pede a sua senha a cada vez · comandos que pedem digitação (Read-Host, getpass) não funcionam</span>
+              <button class="btn primario perigo-solido" type="submit">Executar…</button>
+            </div>
+          </form>
+        </div>
+        <div id="cmd-catalogo"><p class="suave">Carregando…</p></div>
+      </div>
+      <div class="cartao cmd-saida-cartao">
+        <div class="cartao-topo">
+          <h2 id="cmd-saida-titulo">Saída</h2>
+          <span id="cmd-saida-status" class="selo" hidden></span>
+        </div>
+        <div id="cmd-resultado" class="cmd-resultado" hidden></div>
+        <pre id="cmd-saida" class="saida">Execute um comando ou o terminal: a saída aparece aqui, ao vivo enquanto ele roda, e fica guardada na aba Tarefas.</pre>
+        <div class="cmd-recentes">
+          <h3>Últimas execuções</h3>
+          <ul id="cmd-recentes" class="hist-lista"><li class="suave">Nenhuma ainda.</li></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="aba-whatsapp" class="painel-aba" role="tabpanel" aria-labelledby="aba-botao-whatsapp" hidden>
+    <div id="wpp-estado" class="wpp-estado"><h2><span class="ponto" aria-hidden="true"></span>Conferindo o WhatsApp…</h2></div>
+    <p id="wpp-fala" class="wpp-so-leitor" role="status"></p>
     <div id="wpp-aviso"></div>
+    <div id="wpp-agora" class="wpp-agora" role="group" aria-label="O que precisa de você"></div>
 
     <div class="cartao wpp-painel">
       <div class="wpp-subabas" role="tablist" aria-label="Seções do WhatsApp">
-        <button class="wpp-subaba" role="tab" data-wpp-sub="perguntas">Perguntas das 3 h <span class="contador" id="wpp-n-perguntas" hidden></span></button>
-        <button class="wpp-subaba so-operador" role="tab" data-wpp-sub="conversas">Conversas <span class="contador" id="wpp-n-conversas" hidden></span></button>
-        <button class="wpp-subaba" role="tab" data-wpp-sub="mensagens">Mensagens recebidas <span class="contador" id="wpp-n-mensagens" hidden></span></button>
-        <button class="wpp-subaba" role="tab" data-wpp-sub="entregas">Entregas <span class="contador erro" id="wpp-n-entregas" hidden></span></button>
-        <button class="wpp-subaba" role="tab" data-wpp-sub="registro">Registro completo</button>
-        <button class="wpp-subaba" role="tab" data-wpp-sub="templates">Templates</button>
+        <button type="button" class="wpp-subaba" role="tab" id="wpp-aba-perguntas" aria-controls="wpp-sub-perguntas" data-wpp-sub="perguntas">Perguntas</button>
+        <button type="button" class="wpp-subaba so-operador" role="tab" id="wpp-aba-conversas" aria-controls="wpp-sub-conversas" data-wpp-sub="conversas">Conversas</button>
+        <button type="button" class="wpp-subaba" role="tab" id="wpp-aba-entregas" aria-controls="wpp-sub-entregas" data-wpp-sub="entregas">Entregas</button>
+        <button type="button" class="wpp-subaba wpp-subaba-diag" role="tab" id="wpp-aba-diagnostico" aria-controls="wpp-sub-diagnostico" data-wpp-sub="diagnostico">Diagnóstico</button>
       </div>
 
-      <div class="wpp-secao" id="wpp-sub-perguntas" role="tabpanel" hidden>
+      <div class="wpp-secao" id="wpp-sub-perguntas" role="tabpanel" aria-labelledby="wpp-aba-perguntas" hidden>
         <div class="wpp-barra">
           <div class="chips" role="group" aria-label="Filtrar perguntas" id="wpp-chips-perguntas"></div>
-          <div class="op-filtros">
-            <select id="wpp-horas" aria-label="Período das perguntas">
-              <option value="24">últimas 24 h</option><option value="72">últimos 3 dias</option><option value="168">últimos 7 dias</option>
-            </select>
-            <button class="btn pequeno" data-wpp="perguntas">Atualizar</button>
-          </div>
+          <select id="wpp-horas" aria-label="Período das perguntas">
+            <option value="24">últimas 24 h</option><option value="72">últimos 3 dias</option><option value="168">últimos 7 dias</option>
+          </select>
         </div>
-        <p class="wpp-explica suave">Às 3 h no cliente o motorista recebe: "a carga/descarga já foi feita?". <strong>SIM</strong> = sem e-mail de 3 h e sem cobrança de estadia; <strong>NÃO</strong> ou sem resposta = segue como antes.</p>
-        <div id="wpp-perguntas"><p class="suave wpp-carregando">Carregando…</p></div>
+        <div id="wpp-perguntas" tabindex="-1"><p class="suave wpp-carregando">Carregando…</p></div>
+        <details class="wpp-como">
+          <summary>Como funcionam as perguntas</summary>
+          <ul>
+            <li>Com 1 h, 2 h e 3 h no cliente, o motorista recebe: "você já foi chamado para a coleta/descarga?". Ele tem 15 min para responder e, nas de 2 h e 3 h, recebe um lembrete.</li>
+            <li><strong>Já foi chamado (SIM)</strong>: as perguntas param, sem e-mail ao cliente e sem cobrança de estadia.</li>
+            <li><strong>Ainda não (NÃO)</strong>: o cliente recebe o e-mail daquela hora.</li>
+            <li>Sem resposta no prazo: não sai e-mail ao cliente. No modo de validação, conta como "ainda não".</li>
+            <li>Se a pergunta não chega ao motorista (sem celular, falha no WhatsApp), só a equipe interna é avisada.</li>
+            <li>Depois do prazo da pergunta das 3 h, nenhuma resposta vale.</li>
+          </ul>
+        </details>
       </div>
 
-      <div class="wpp-secao wpp-secao-chat" id="wpp-sub-conversas" role="tabpanel" hidden>
+      <div class="wpp-secao wpp-secao-chat" id="wpp-sub-conversas" role="tabpanel" aria-labelledby="wpp-aba-conversas" hidden>
         <div class="wpp-chat" id="wpp-chat">
-          <aside class="wpp-chat-lado" aria-label="Conversas">
+          <aside class="wpp-chat-lado" aria-label="Lista de conversas">
             <div class="wpp-chat-filtros">
-              <input id="wpp-conv-busca" type="search" placeholder="Buscar nome ou final do telefone" aria-label="Buscar conversa" autocomplete="off">
+              <input id="wpp-conv-busca" type="search" placeholder="Nome ou final do telefone" aria-label="Buscar conversa pelo nome ou pelo final do telefone" autocomplete="off">
               <div class="chips" role="group" aria-label="Filtrar conversas" id="wpp-chips-conversas"></div>
             </div>
-            <ul id="wpp-conversas" class="wpp-convs"><li class="suave wpp-carregando">Carregando…</li></ul>
+            <div id="wpp-convs-aviso"></div>
+            <ul id="wpp-conversas" tabindex="-1" class="wpp-convs"><li class="suave wpp-carregando">Carregando…</li></ul>
           </aside>
           <section class="wpp-chat-janela" aria-label="Conversa aberta">
             <div id="wpp-chat-nada" class="wpp-chat-nada">
               <p><strong>Escolha uma conversa</strong></p>
-              <p class="suave">Aqui aparecem as mensagens de quem escreveu para o número da empresa (texto, áudio, foto, documento), o que o serviço respondeu e o que foi respondido pelo painel.</p>
+              <p class="suave">Aqui aparecem as mensagens de quem escreveu para o número da empresa e o que foi respondido.</p>
             </div>
             <header id="wpp-chat-topo" class="wpp-chat-topo" hidden></header>
-            <div id="wpp-chat-msgs" class="wpp-chat-msgs" hidden></div>
+            <div id="wpp-chat-faixa" hidden></div>
+            <div id="wpp-chat-msgs" class="wpp-chat-msgs" role="log" aria-label="Mensagens" tabindex="0" hidden></div>
             <form id="wpp-chat-form" class="wpp-chat-form" hidden>
               <p id="wpp-chat-aviso" class="wpp-chat-aviso" hidden></p>
               <div class="wpp-chat-escrever">
-                <textarea id="wpp-chat-texto" rows="1" maxlength="1000" placeholder="Escreva uma mensagem (Enter envia, Shift+Enter quebra a linha)" aria-label="Mensagem"></textarea>
+                <textarea id="wpp-chat-texto" rows="1" maxlength="1000" placeholder="Escreva a resposta (Enter envia)" aria-label="Mensagem" aria-describedby="wpp-chat-aviso"></textarea>
                 <button class="btn primario" id="wpp-chat-enviar" type="submit">Enviar</button>
               </div>
             </form>
@@ -199,62 +243,167 @@
         </div>
       </div>
 
-      <div class="wpp-secao" id="wpp-sub-mensagens" role="tabpanel" hidden>
-        <div class="wpp-barra">
-          <div class="chips" role="group" aria-label="Filtrar mensagens" id="wpp-chips-mensagens"></div>
-          <div class="op-filtros">
-            <input id="wpp-msg-telefone" class="so-operador" type="search" inputmode="numeric" maxlength="4" placeholder="Final do telefone" aria-label="4 últimos dígitos do telefone" autocomplete="off">
-            <button class="btn pequeno" data-wpp="mensagens">Atualizar</button>
-          </div>
-        </div>
-        <p class="wpp-explica suave">O que motoristas e clientes escreveram para o número da empresa. <strong>Caixa de entrada</strong> = nenhum uso automático tratou (conversa livre, resposta aos bots, fotos, áudios).</p>
-        <div id="wpp-mensagens"><p class="suave wpp-carregando">Carregando…</p></div>
-      </div>
-
-      <div class="wpp-secao" id="wpp-sub-entregas" role="tabpanel" hidden>
+      <div class="wpp-secao" id="wpp-sub-entregas" role="tabpanel" aria-labelledby="wpp-aba-entregas" hidden>
         <div class="wpp-barra">
           <div class="chips" role="group" aria-label="Filtrar entregas" id="wpp-chips-entregas"></div>
-          <button class="btn pequeno" data-wpp="entregas">Atualizar</button>
+          <div class="wpp-barra-fim">
+            <select id="wpp-ent-origem" aria-label="Quem mandou">
+              <option value="todas">todas as origens</option><option value="perguntas">perguntas ao motorista</option>
+              <option value="conversas">conversas</option><option value="bots">bots</option>
+            </select>
+            <select id="wpp-ent-horas" aria-label="Período das entregas">
+              <option value="24">últimas 24 h</option><option value="72">últimos 3 dias</option><option value="168">últimos 7 dias</option>
+            </select>
+          </div>
         </div>
-        <p class="wpp-explica suave">Cada mensagem que saiu do número (deste serviço e dos bots PROG_VEIC, DESLOC_VAZIO e SM-ENVIA) e até onde chegou: enviada → entregue → lida.</p>
-        <div id="wpp-entregas"><p class="suave wpp-carregando">Carregando…</p></div>
+        <div id="wpp-entregas" tabindex="-1"><p class="suave wpp-carregando">Carregando…</p></div>
       </div>
 
-      <div class="wpp-secao" id="wpp-sub-registro" role="tabpanel" hidden>
-        <form id="wpp-filtros" class="op-filtros wpp-filtros">
-          <select id="wpp-categoria" aria-label="Tipo de evento">
-            <option value="">Todos os eventos</option><option value="mensagem">Mensagens recebidas</option>
-            <option value="status">Status de entrega</option><option value="envio">Enviadas pelo serviço</option>
-            <option value="painel">Respostas pelo painel</option><option value="outro">Outros</option>
-          </select>
-          <select id="wpp-handler" aria-label="Tratador"><option value="">Todos os tratadores</option><option value="caixa">Caixa de entrada (sem tratador)</option></select>
-          <select id="wpp-tipo" aria-label="Tipo"><option value="">Todos os tipos</option></select>
-          <label class="suave wpp-data">de <input id="wpp-desde" type="date"></label>
-          <label class="suave wpp-data">até <input id="wpp-ate" type="date"></label>
-          <input id="wpp-telefone" class="so-operador" type="search" inputmode="numeric" maxlength="4" placeholder="Final do telefone" aria-label="4 últimos dígitos do telefone" autocomplete="off">
-          <button class="btn pequeno">Filtrar</button>
-        </form>
-        <p class="wpp-explica suave" id="wpp-eventos-sub">Tudo o que passou pelo webhook, um evento por linha, para análise. Guardado por 30 dias no serviço.</p>
-        <div id="wpp-eventos"><p class="suave wpp-carregando">Carregando…</p></div>
-      </div>
-
-      <div class="wpp-secao" id="wpp-sub-templates" role="tabpanel" hidden>
-        <div class="wpp-barra">
-          <span id="wpp-templates-sub" class="suave">Modelos de mensagem da conta do WhatsApp (só leitura).</span>
-          <button class="btn pequeno" data-wpp="templates">Atualizar</button>
+      <div class="wpp-secao" id="wpp-sub-diagnostico" role="tabpanel" aria-labelledby="wpp-aba-diagnostico" hidden>
+        <p class="wpp-explica suave">Para o TI investigar. No dia a dia, use as outras seções.</p>
+        <div class="chips wpp-diags" role="group" aria-label="O que ver no diagnóstico">
+          <button type="button" class="chip" data-wpp-diag="servico" aria-pressed="false">Estado do serviço</button>
+          <button type="button" class="chip" data-wpp-diag="mensagens" aria-pressed="false">Mensagens recebidas</button>
+          <button type="button" class="chip" data-wpp-diag="registro" aria-pressed="false">Registro completo</button>
+          <button type="button" class="chip" data-wpp-diag="modelos" aria-pressed="false">Modelos da Meta</button>
         </div>
-        <div id="wpp-templates"><p class="suave wpp-carregando">Carregando…</p></div>
+
+        <div class="wpp-diag" id="wpp-diag-servico" hidden></div>
+
+        <div class="wpp-diag" id="wpp-diag-mensagens" hidden>
+          <div class="wpp-barra">
+            <div class="chips" role="group" aria-label="Filtrar mensagens" id="wpp-chips-mensagens"></div>
+            <input id="wpp-msg-telefone" class="so-operador" type="search" inputmode="numeric" maxlength="4" placeholder="Final do telefone" aria-label="4 últimos dígitos do telefone" autocomplete="off">
+          </div>
+          <p class="wpp-explica suave">O que motoristas e clientes escreveram para o número da empresa. <strong>Caixa de entrada</strong> = nenhum uso automático tratou (conversa livre, resposta aos bots, fotos, áudios).</p>
+          <div id="wpp-mensagens" tabindex="-1"><p class="suave wpp-carregando">Carregando…</p></div>
+        </div>
+
+        <div class="wpp-diag" id="wpp-diag-registro" hidden>
+          <form id="wpp-filtros" class="op-filtros wpp-filtros">
+            <select id="wpp-categoria" aria-label="Tipo de evento">
+              <option value="">Todos os eventos</option><option value="mensagem">Mensagens recebidas</option>
+              <option value="status">Status de entrega</option><option value="envio">Enviadas pelo serviço</option>
+              <option value="painel">Respostas pelo painel</option><option value="outro">Outros</option>
+            </select>
+            <select id="wpp-handler" aria-label="Uso automático"><option value="">Todos os usos</option><option value="caixa">Caixa de entrada (sem uso automático)</option></select>
+            <select id="wpp-tipo" aria-label="Tipo"><option value="">Todos os tipos</option></select>
+            <label class="suave wpp-data">de <input id="wpp-desde" type="date"></label>
+            <label class="suave wpp-data">até <input id="wpp-ate" type="date"></label>
+            <input id="wpp-telefone" class="so-operador" type="search" inputmode="numeric" maxlength="4" placeholder="Final do telefone" aria-label="4 últimos dígitos do telefone" autocomplete="off">
+            <button class="btn pequeno">Filtrar</button>
+          </form>
+          <p class="wpp-explica suave" id="wpp-eventos-sub">Tudo o que passou pelo webhook da Meta, um evento por linha. Guardado por 30 dias no serviço.</p>
+          <div id="wpp-eventos"><p class="suave wpp-carregando">Carregando…</p></div>
+        </div>
+
+        <div class="wpp-diag" id="wpp-diag-modelos" hidden>
+          <div class="wpp-barra">
+            <span id="wpp-templates-sub" class="suave">Modelos de mensagem da conta do WhatsApp (só leitura).</span>
+            <button type="button" class="btn pequeno" data-wpp="templates">Ler da Meta agora</button>
+          </div>
+          <div id="wpp-templates"><p class="suave wpp-carregando">Carregando…</p></div>
+        </div>
       </div>
     </div>
-    <p id="wpp-rodape" class="suave rodape"></p>
   </section>
 
-  <section id="aba-usuarios" class="painel-aba" hidden>
+  <section id="aba-rede" class="painel-aba" role="tabpanel" aria-labelledby="aba-botao-rede" hidden>
+    <div class="cartao ap-topo">
+      <div class="ap-topo-linha">
+        <label for="ap-busca" class="ap-pergunta">Qual aparelho você procura?</label>
+        <div class="ap-varredura">
+          <span id="ap-estado" class="suave" role="status">Carregando…</span>
+          <button class="btn pequeno so-operador" data-rede="varrer" title="O servidor testa cada IP da rede (só leitura, cerca de 1 minuto)">Varrer agora</button>
+        </div>
+      </div>
+      <div class="ap-busca-caixa">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"></circle><path d="M13 13l4.5 4.5"></path></svg>
+        <input id="ap-busca" type="search" placeholder="IP, nome do PC, pessoa, sala ou MAC" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" aria-describedby="ap-busca-dica" aria-controls="rede-lista">
+        <kbd aria-hidden="true" title="Aperte / para buscar">/</kbd>
+      </div>
+      <p id="ap-busca-dica" class="suave ap-dica">Exemplos: <button type="button" class="ap-exemplo" data-ap-exemplo="58">58</button> mostra quem está com o IP final .58; parte do nome já basta.</p>
+      <div id="ap-resposta" aria-live="polite"></div>
+    </div>
+
+    <div class="ap-subabas" role="tablist" aria-label="Partes da rede">
+      <button class="ap-subaba" role="tab" id="ap-tab-aparelhos" data-ap-sub="aparelhos" aria-controls="ap-sub-aparelhos">Aparelhos</button>
+      <button class="ap-subaba" role="tab" id="ap-tab-atencao" data-ap-sub="atencao" aria-controls="ap-sub-atencao">Precisa de atenção <span class="contador" id="ap-n-atencao" hidden></span></button>
+      <button class="ap-subaba" role="tab" id="ap-tab-impressoras" data-ap-sub="impressoras" aria-controls="ap-sub-impressoras">Impressoras <span class="contador" id="ap-n-impressoras" hidden></span></button>
+      <button class="ap-subaba" role="tab" id="ap-tab-mapa" data-ap-sub="mapa" aria-controls="ap-sub-mapa">Mapa e faixas</button>
+      <button class="ap-subaba" role="tab" id="ap-tab-migracao" data-ap-sub="migracao" aria-controls="ap-sub-migracao">Migração de IPs <span class="contador" id="ap-n-migracao" hidden></span></button>
+    </div>
+
+    <div id="ap-sub-aparelhos" class="ap-secao" role="tabpanel" aria-labelledby="ap-tab-aparelhos" hidden>
+      <div class="cartao">
+        <div class="ap-barra">
+          <div class="chips" id="ap-chips" role="group" aria-label="Que aparelhos mostrar"></div>
+          <div class="ap-barra-lado">
+            <select id="ap-sala" aria-label="Filtrar por sala"><option value="">Todas as salas</option></select>
+            <div class="alternar" role="group" aria-label="Como mostrar a lista">
+              <button data-ap-modo="lista" aria-pressed="true">Lista</button><button data-ap-modo="salas" aria-pressed="false">Por sala</button>
+            </div>
+          </div>
+        </div>
+        <div class="ap-barra ap-barra-acoes">
+          <span id="ap-contagem" class="suave" role="status"></span>
+          <div class="rede-acoes">
+            <button class="btn pequeno so-admin" data-inv="salas">Salas</button>
+            <button class="btn pequeno so-operador" data-rede="novo" title="Impressora, câmera, servidor ou outro aparelho com IP próprio">+ Cadastrar IP</button>
+            <a class="btn pequeno primario so-operador" href="#campo/pcs">+ Cadastrar PC</a>
+          </div>
+        </div>
+        <div id="rede-lista"><p class="vazio">Carregando os aparelhos…</p></div>
+      </div>
+    </div>
+
+    <div id="ap-sub-atencao" class="ap-secao" role="tabpanel" aria-labelledby="ap-tab-atencao" hidden>
+      <div class="cartao rede-atencao-cartao">
+        <div class="cartao-topo"><div><h2>Precisa de atenção</h2><span class="suave">conflitos e IPs fora do plano</span></div></div>
+        <div id="rede-atencao"><p class="suave rede-pad">Carregando…</p></div>
+      </div>
+    </div>
+
+    <div id="ap-sub-impressoras" class="ap-secao" role="tabpanel" aria-labelledby="ap-tab-impressoras" hidden>
+      <div id="rede-imp-cartao" class="cartao rede-imp-cartao">
+        <div class="cartao-topo"><div><h2>Impressoras</h2><span class="suave" id="rede-imp-sub"></span></div>
+          <div class="rede-acoes"><button class="btn so-operador" data-imp="ler">Ler agora</button></div></div>
+        <div id="rede-imp-corpo"><p class="vazio">Carregando…</p></div>
+      </div>
+    </div>
+
+    <div id="ap-sub-mapa" class="ap-secao" role="tabpanel" aria-labelledby="ap-tab-mapa" hidden>
+      <div class="cartao">
+        <div class="cartao-topo"><div><h2>Mapa da rede</h2><span class="suave" id="rede-mapa-sub"></span></div>
+          <div class="rede-acoes">
+            <button class="btn so-admin" data-rede="faixas">Editar faixas</button>
+          </div></div>
+        <div class="rede-mapa-corpo">
+          <div id="rede-mapa" class="rede-mapa" role="group" aria-label="Endereços da sub-rede"></div>
+          <div id="rede-legenda" class="rede-legenda"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="ap-sub-migracao" class="ap-secao" role="tabpanel" aria-labelledby="ap-tab-migracao" hidden>
+      <div id="rede-mig-cartao" class="cartao rede-mig-cartao">
+        <div class="cartao-topo"><div><h2>Migração de IPs</h2><span class="suave" id="rede-mig-sub"></span></div>
+          <div class="rede-acoes">
+            <button class="btn so-admin" data-mig="novo">+ Item</button>
+            <a class="btn primario" href="#campo">Abrir modo em campo</a>
+          </div></div>
+        <div id="rede-mig-corpo"><p class="vazio">Carregando…</p></div>
+      </div>
+    </div>
+    <p id="rede-rodape" class="suave rodape"></p>
+  </section>
+
+  <section id="aba-usuarios" class="painel-aba" role="tabpanel" aria-labelledby="aba-botao-usuarios" hidden>
     <div id="ua-resumo" class="ua-resumo"></div>
     <div class="barra-filtros">
       <div class="chips" role="group" aria-label="Filtrar usuários">
-        <button class="chip ativo" data-ua-filtro="ativos">Ativos agora</button>
-        <button class="chip" data-ua-filtro="todos">Incluir parados</button>
+        <button class="chip ativo" data-ua-filtro="ativos" aria-pressed="true">Ativos agora</button>
+        <button class="chip" data-ua-filtro="todos" aria-pressed="false">Incluir parados</button>
       </div>
       <input id="ua-busca" type="search" placeholder="Buscar pessoa, máquina ou IP…" aria-label="Buscar pessoa, máquina ou IP" autocomplete="off">
     </div>
@@ -262,28 +411,33 @@
     <p id="ua-rodape" class="suave rodape"></p>
   </section>
 </main>
+</div>
+
+<section id="campo" class="campo" hidden>
+  <div id="campo-corpo"><p class="suave">Carregando…</p></div>
+</section>
 
 <div id="fundo-gaveta" class="fundo-gaveta" hidden></div>
-<aside id="detalhe" class="gaveta" hidden aria-labelledby="detalhe-titulo">
+<aside id="detalhe" class="gaveta logs-recolhidos" hidden role="dialog" aria-modal="true" aria-labelledby="detalhe-titulo" tabindex="-1">
   <div class="gaveta-topo">
     <div>
       <h2 id="detalhe-titulo"></h2>
       <div id="detalhe-sub" class="suave"></div>
     </div>
-    <button id="detalhe-fechar" class="btn icone" title="Fechar (Esc)">✕</button>
+    <button id="detalhe-fechar" class="btn icone" title="Fechar (Esc)" aria-label="Fechar detalhes">✕</button>
   </div>
   <div class="gaveta-corpo">
     <div id="detalhe-corpo"></div>
     <div id="detalhe-uso" class="bloco" hidden></div>
   </div>
-  <div class="gaveta-logs">
+  <div class="gaveta-logs sem-arquivo so-operador">
     <div class="logs-topo">
-      <h3>Logs</h3>
+      <h3 class="logs-titulo"><button id="log-abrir" type="button" class="logs-alternar" aria-expanded="false" aria-controls="log-texto" title="Mostrar os logs">Logs</button></h3>
       <select id="log-arquivo" aria-label="Arquivo de log"></select>
       <select id="log-linhas" aria-label="Quantas linhas carregar">
         <option value="500">últimas 500</option>
         <option value="2000">últimas 2000</option>
-        <option value="5000">últimas 5000</option>
+        <option value="8000">últimas 8000</option>
       </select>
       <label class="suave check" title="Recarrega a cada 5 s. Enquanto você lê mais acima, a tela não se mexe."><input type="checkbox" id="log-auto" checked> ao vivo</label>
       <a id="log-baixar" class="btn pequeno" href="#" hidden title="Baixar o arquivo inteiro">Baixar</a>
@@ -292,7 +446,7 @@
     <div class="logs-busca">
       <input id="log-busca" type="search" placeholder="Filtrar linhas… (Enter: próximo)" aria-label="Filtrar linhas do log" autocomplete="off">
       <div class="alternar" role="group" aria-label="Quais linhas mostrar">
-        <button data-log-nivel="" class="ativo">Tudo</button><button data-log-nivel="problemas" title="Só linhas de erro (com o traceback inteiro) e de aviso">Só erros e avisos</button>
+        <button data-log-nivel="" class="ativo" aria-pressed="true">Tudo</button><button data-log-nivel="problemas" aria-pressed="false" title="Só linhas de erro (com o traceback inteiro) e de aviso">Só erros e avisos</button>
       </div>
       <label class="suave check" title="Ao filtrar, mostrar também 3 linhas antes e depois de cada achado"><input type="checkbox" id="log-contexto"> ±3 linhas</label>
     </div>
@@ -311,19 +465,41 @@
   </div>
 </aside>
 
+<aside id="opr-gaveta" class="gaveta gaveta-uso opr-gaveta" hidden role="dialog" aria-modal="true" aria-labelledby="opr-gaveta-titulo" tabindex="-1">
+  <div class="gaveta-topo">
+    <div>
+      <h2 id="opr-gaveta-titulo"></h2>
+      <div id="opr-gaveta-sub" class="suave"></div>
+    </div>
+    <button type="button" id="opr-gaveta-fechar" class="btn icone" title="Fechar (Esc)" aria-label="Fechar detalhes da rotina">✕</button>
+  </div>
+  <div id="opr-gaveta-corpo" class="gaveta-corpo uso-corpo"></div>
+</aside>
+
+<aside id="ap-gaveta" class="gaveta gaveta-uso ap-gaveta" hidden role="dialog" aria-modal="true" aria-labelledby="ap-gaveta-titulo" tabindex="-1">
+  <div class="gaveta-topo">
+    <div>
+      <h2 id="ap-gaveta-titulo"></h2>
+      <div id="ap-gaveta-sub" class="suave"></div>
+    </div>
+    <button id="ap-gaveta-fechar" class="btn icone" title="Fechar (Esc)" aria-label="Fechar detalhes do aparelho">✕</button>
+  </div>
+  <div id="ap-gaveta-corpo" class="gaveta-corpo uso-corpo"></div>
+</aside>
+
 <aside id="uso-maquina" class="gaveta gaveta-uso" hidden aria-labelledby="uso-maquina-titulo">
   <div class="gaveta-topo">
     <div>
       <h2 id="uso-maquina-titulo">Uso do servidor</h2>
       <div id="uso-maquina-sub" class="suave">CPU e memória da máquina · um ponto por minuto</div>
     </div>
-    <button id="uso-maquina-fechar" class="btn icone" title="Fechar (Esc)">✕</button>
+    <button id="uso-maquina-fechar" class="btn icone" title="Fechar (Esc)" aria-label="Fechar uso do servidor">✕</button>
   </div>
   <div class="gaveta-corpo uso-corpo">
     <div class="bloco-topo">
       <span id="uso-maquina-cobertura" class="suave"></span>
       <div class="alternar" role="group" aria-label="Período">
-        <button data-horas-maquina="1">1 h</button><button data-horas-maquina="6">6 h</button><button data-horas-maquina="24">24 h</button><button data-horas-maquina="168">7 dias</button>
+        <button data-horas-maquina="1" aria-pressed="false">1 h</button><button data-horas-maquina="6" aria-pressed="false">6 h</button><button data-horas-maquina="24" aria-pressed="false">24 h</button><button data-horas-maquina="168" aria-pressed="false">7 dias</button>
       </div>
     </div>
     <div id="uso-maquina-series"></div>
@@ -337,7 +513,7 @@
       <h2 id="sql-gaveta-titulo"></h2>
       <div id="sql-gaveta-sub" class="suave"></div>
     </div>
-    <button id="sql-gaveta-fechar" class="btn icone" data-sql="fechar-gaveta" title="Fechar (Esc)">✕</button>
+    <button id="sql-gaveta-fechar" class="btn icone" data-sql="fechar-gaveta" title="Fechar (Esc)" aria-label="Fechar programa">✕</button>
   </div>
   <div id="sql-gaveta-corpo" class="gaveta-corpo"></div>
   <div id="sql-visor" class="sql-visor" hidden>
@@ -375,7 +551,7 @@
       <h2 id="sql-descobrir-titulo">Descobrir objetos</h2>
       <div class="suave">Objetos do banco que parecem nossos e ainda não estão em nenhum programa.</div>
     </div>
-    <button class="btn icone" data-sql="fechar-descobrir" title="Fechar (Esc)">✕</button>
+    <button class="btn icone" data-sql="fechar-descobrir" title="Fechar (Esc)" aria-label="Fechar Descobrir objetos">✕</button>
   </div>
   <div class="gaveta-corpo sql-descobrir-corpo">
     <div id="sql-descobrir-sugestoes"></div>
@@ -407,6 +583,141 @@
   </form>
 </dialog>
 
+<dialog id="rede-ip-dialogo" class="modal rede-modal" aria-labelledby="rede-ip-titulo">
+  <form id="rede-ip-form" method="dialog" novalidate autocomplete="off">
+    <h2 id="rede-ip-titulo">IP</h2>
+    <div id="rede-ip-alertas"></div>
+    <div class="rede-ip-colunas">
+      <fieldset id="rede-ip-campos" class="sql-form rede-ip-campos">
+        <div class="rede-linha2">
+          <label>IP<input name="ip" required inputmode="decimal" placeholder="ex.: 135 ou 203.0.113.135"></label>
+          <label>Categoria<input name="categoria" list="rede-categorias" maxlength="30" placeholder="Impressora, PC…"></label>
+        </div>
+        <datalist id="rede-categorias"></datalist>
+        <label>Nome<input name="nome" required maxlength="60" placeholder="ex.: FINANCEIRO"></label>
+        <label>MAC<input name="mac" maxlength="20" spellcheck="false" placeholder="ex.: 30:8d:99:aa:0a:01"></label>
+        <div class="rede-metodo" role="radiogroup" aria-label="Como o aparelho recebe o IP">
+          <label class="check"><input type="radio" name="metodo" value="aparelho" checked> <span><strong>Fixo no aparelho</strong><small class="suave">configurado na própria impressora/PC</small></span></label>
+          <label class="check"><input type="radio" name="metodo" value="reserva"> <span><strong>Reserva no DHCP</strong><small class="suave">o roteador entrega sempre este IP para o MAC</small></span></label>
+        </div>
+        <div class="rede-linha2">
+          <label>Situação<select name="situacao"><option value="ativo">Em uso</option><option value="planejado">A configurar</option></select></label>
+          <label>Local<input name="local" maxlength="60" placeholder="ex.: sala do RH"></label>
+        </div>
+        <label>Observação<textarea name="obs" rows="3" maxlength="500"></textarea></label>
+      </fieldset>
+      <aside id="rede-ip-visto" class="rede-ip-visto"></aside>
+    </div>
+    <p id="rede-ip-erro" class="erro" role="alert" hidden></p>
+    <div class="modal-botoes">
+      <button id="rede-ip-salvar" value="ok" class="btn primario so-operador">Salvar</button>
+      <button value="cancelar" class="btn" formnovalidate>Fechar</button>
+      <button type="button" id="rede-ip-remover" class="btn perigo so-operador rede-esquerda">Remover</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="rede-faixas-dialogo" class="modal rede-modal rede-modal-larga" aria-labelledby="rede-faixas-titulo">
+  <h2 id="rede-faixas-titulo">Faixas de IP</h2>
+  <p class="suave">Cada faixa diz para que serve um pedaço da rede. Só a faixa do tipo <strong>DHCP</strong> deve estar no servidor DHCP do roteador; o resto é IP fixo.</p>
+  <div id="rede-faixas-lista"></div>
+  <form id="rede-faixa-form" class="sql-form rede-faixa-form" novalidate autocomplete="off">
+    <h3 id="rede-faixa-form-titulo">Nova faixa</h3>
+    <div class="rede-linha4">
+      <label>Início<input name="inicio" required inputmode="decimal" placeholder="ex.: 20"></label>
+      <label>Fim<input name="fim" required inputmode="decimal" placeholder="ex.: 49"></label>
+      <label>Tipo<select name="tipo"><option value="fixo">IP fixo</option><option value="dhcp">DHCP</option><option value="reservado">Reservado</option></select></label>
+      <label>Cor<select name="cor" id="rede-faixa-cor"></select></label>
+    </div>
+    <label>Nome<input name="nome" required maxlength="60" placeholder="ex.: Impressoras"></label>
+    <label>Para que serve<input name="obs" maxlength="300" placeholder="Regra que quem for configurar precisa saber"></label>
+    <label class="check"><input type="checkbox" name="para_pcs"> <span><strong>Faixa dos PCs</strong> <small class="suave">o inventário recomenda o IP fixo dos PCs daqui (só faixa de IP fixo)</small></span></label>
+    <p id="rede-faixa-erro" class="erro" role="alert" hidden></p>
+    <div class="modal-botoes">
+      <button class="btn primario" id="rede-faixa-salvar">Salvar faixa</button>
+      <button type="button" class="btn" id="rede-faixa-nova">Limpar</button>
+      <button type="button" class="btn perigo rede-esquerda" id="rede-faixa-remover" hidden>Remover faixa</button>
+    </div>
+  </form>
+  <div class="modal-botoes"><button type="button" class="btn" data-fechar-dialogo>Fechar</button></div>
+</dialog>
+
+<dialog id="inv-salas-dialogo" class="modal rede-modal" aria-labelledby="inv-salas-titulo">
+  <h2 id="inv-salas-titulo">Salas</h2>
+  <p class="suave">Onde ficam os PCs e o bloco de IPs de cada sala. Só dá para remover sala sem aparelhos.</p>
+  <div id="inv-salas-lista"></div>
+  <form id="inv-sala-form" class="sql-form" novalidate autocomplete="off">
+    <h3 id="inv-sala-form-titulo">Nova sala</h3>
+    <div class="rede-linha2">
+      <label>Nome<input name="nome" required maxlength="40" placeholder="ex.: FINANCEIRO"></label>
+      <label>Andar<input name="andar" maxlength="30" placeholder="ex.: 2º andar"></label>
+    </div>
+    <label>Ordem na lista<input name="ordem" inputmode="numeric" maxlength="3" placeholder="ex.: 7"></label>
+    <fieldset class="inv-sala-bloco-campos"><legend>Bloco de IPs da sala</legend>
+      <div class="rede-linha2">
+        <label>Primeiro IP<input name="ip_inicio" inputmode="decimal" maxlength="15" class="rede-mono" placeholder="ex.: 53"></label>
+        <label>Último IP<input name="ip_fim" inputmode="decimal" maxlength="15" class="rede-mono" placeholder="ex.: 58"></label>
+      </div>
+      <p class="suave">O IP recomendado aos PCs da sala sai deste bloco; cheio, sai da sobra. Precisa ficar dentro de uma faixa de PCs e não encostar no bloco de outra sala. Os dois vazios: sala sem bloco. Quem já tem IP reservado mantém.</p>
+      <p class="suave" id="inv-sala-sobra"></p>
+    </fieldset>
+    <p id="inv-sala-erro" class="erro" role="alert" hidden></p>
+    <div class="modal-botoes">
+      <button class="btn primario">Salvar sala</button>
+      <button type="button" class="btn" id="inv-sala-nova">Limpar</button>
+      <button type="button" class="btn perigo rede-esquerda" id="inv-sala-remover" hidden>Remover sala</button>
+    </div>
+  </form>
+  <div class="modal-botoes"><button type="button" class="btn" data-fechar-dialogo>Fechar</button></div>
+</dialog>
+
+<dialog id="campo-dialogo" class="modal campo-modal" aria-labelledby="campo-dialogo-titulo">
+  <form id="campo-dialogo-form" class="sql-form" method="dialog" novalidate autocomplete="off">
+    <h2 id="campo-dialogo-titulo"></h2>
+    <div id="campo-dialogo-corpo"></div>
+    <p id="campo-dialogo-erro" class="erro" role="alert" hidden></p>
+    <div class="modal-botoes">
+      <button id="campo-dialogo-ok" value="ok" class="btn primario">OK</button>
+      <button value="cancelar" class="btn" formnovalidate>Cancelar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="mig-dialogo" class="modal rede-modal" aria-labelledby="mig-titulo">
+  <form id="mig-form" class="sql-form" method="dialog" novalidate autocomplete="off">
+    <h2 id="mig-titulo">Item da migração</h2>
+    <div class="rede-linha2">
+      <label>Nome<input name="nome" maxlength="60" required placeholder="ex.: FINANCEIRO"></label>
+      <label>Local físico<input name="local" maxlength="60" placeholder="ex.: sala do financeiro, 1º andar"></label>
+    </div>
+    <label>Modelo (define o passo a passo)<select name="modelo" id="mig-modelo"></select></label>
+    <div class="rede-linha2">
+      <label>IP atual<input name="ip_antigo" inputmode="decimal" maxlength="15" placeholder=".134 ou 203.0.113.134"></label>
+      <label>IP novo<input name="ip_novo" inputmode="decimal" maxlength="15" required placeholder=".43"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="antigo_dhcp"> Hoje o aparelho pega IP pelo DHCP (o IP atual é o último visto)</label>
+    <label>MAC (cabo)<input name="mac" maxlength="17" placeholder="30:8d:99:aa:0a:01 (vazio se ainda não souber)" spellcheck="false" autocapitalize="none"></label>
+    <fieldset id="mig-extras" class="mig-extras"><legend>Itens extras no aparelho</legend><div id="mig-extras-lista"></div></fieldset>
+    <p class="suave">Salvar também marca o IP novo como "a configurar" na lista de endereços. O IP novo precisa estar numa faixa de IP fixo.</p>
+    <p id="mig-erro" class="erro" role="alert" hidden></p>
+    <div class="modal-botoes">
+      <button id="mig-salvar" value="ok" class="btn primario">Salvar</button>
+      <button value="cancelar" class="btn" formnovalidate>Cancelar</button>
+      <button type="button" id="mig-remover" class="btn perigo rede-esquerda">Remover</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="mig-ps-dialogo" class="modal rede-modal rede-modal-larga" aria-labelledby="mig-ps-titulo">
+  <h2 id="mig-ps-titulo">Script para os PCs</h2>
+  <p class="suave">Rodar em cada PC, no PowerShell aberto como administrador. O script mostra as filas da impressora e só troca a porta depois do "S". Nada é executado pelo painel.</p>
+  <pre id="mig-ps-texto" class="rede-texto"></pre>
+  <div class="modal-botoes">
+    <button type="button" id="mig-ps-copiar" class="btn primario">Copiar</button>
+    <button type="button" class="btn" data-fechar-dialogo>Fechar</button>
+  </div>
+</dialog>
+
 <dialog id="modal" class="modal">
   <form method="dialog">
     <h2 id="modal-titulo"></h2>
@@ -415,11 +726,11 @@
       <label for="modal-texto">Para confirmar, digite <strong id="modal-esperado"></strong>:</label>
       <input id="modal-texto" autocomplete="off" spellcheck="false">
     </div>
-    <p id="modal-erro" class="erro" hidden></p>
+    <p id="modal-erro" class="erro" role="alert" hidden></p>
     <div class="modal-botoes">
       <!-- "ok" primeiro no DOM: Enter no campo de confirmação usa o primeiro botão do form. -->
       <button id="modal-ok" value="ok" class="btn primario"></button>
-      <button value="cancelar" class="btn">Cancelar</button>
+      <button id="modal-cancelar" value="cancelar" class="btn">Cancelar</button>
     </div>
   </form>
 </dialog>
@@ -430,6 +741,7 @@
     <button type="button" id="usuarios-novo" class="btn primario">+ Novo usuário</button>
   </div>
   <p id="usuarios-texto" class="suave"></p>
+  <p id="usuarios-erro" class="erro" role="alert" hidden></p>
   <form id="usuarios-form" class="usuarios-form sql-form" hidden novalidate autocomplete="off">
     <h3 id="usuarios-form-titulo"></h3>
     <div id="usuarios-campo-login"><label id="usuarios-login-rotulo" for="usuarios-login">Login</label>
@@ -494,15 +806,41 @@
       <button id="contas-cancelar" type="button" class="btn">Cancelar</button>
     </div>
   </form>
+  <p id="contas-erro" class="erro" role="alert" hidden></p>
   <div id="contas-lista"></div>
   <form method="dialog" class="modal-botoes"><button value="fechar" class="btn">Fechar</button></form>
 </dialog>
 
-<div id="aviso" class="aviso" role="status" hidden></div>
+<dialog id="cmd-senha-modal" class="modal">
+  <form id="cmd-senha-form" method="dialog">
+    <h2>Executar no servidor</h2>
+    <p>O comando roda como <strong>SYSTEM</strong>, com acesso total ao servidor, e fica na auditoria com o seu login.</p>
+    <pre id="cmd-senha-previa" class="saida cmd-previa"></pre>
+    <label for="cmd-senha">Sua senha do painel</label>
+    <input id="cmd-senha" type="password" autocomplete="current-password" required>
+    <p id="cmd-senha-erro" class="erro" role="alert" hidden></p>
+    <div class="modal-botoes">
+      <button id="cmd-senha-ok" value="ok" class="btn primario perigo-solido">Executar</button>
+      <button value="cancelar" class="btn" formnovalidate>Cancelar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- popover: painel.js leva o aviso para a top layer, acima do fundo escuro dos <dialog> abertos. -->
+<!-- Fora do #conteudo: ele fica inerte com a gaveta aberta e o aviso não seria lido. -->
+<p id="atencao-fala" class="vg-so-leitor" role="status"></p>
+<div id="aviso" class="aviso" role="status" popover="manual" hidden></div>
 <script src="{{ url_for('static', filename='painel.js') }}"></script>
+<script src="{{ url_for('static', filename='painel-lateral.js') }}"></script>
 <script src="{{ url_for('static', filename='painel-sql.js') }}"></script>
 <script src="{{ url_for('static', filename='painel-usuarios.js') }}"></script>
 <script src="{{ url_for('static', filename='painel-operacao.js') }}"></script>
 <script src="{{ url_for('static', filename='painel-sessoes.js') }}"></script>
 <script src="{{ url_for('static', filename='painel-whatsapp.js') }}"></script>
+<script src="{{ url_for('static', filename='painel-rede.js') }}"></script>
+<script src="{{ url_for('static', filename='painel-campo.js') }}"></script>
+<script src="{{ url_for('static', filename='painel-inventario.js') }}"></script>
+<script src="{{ url_for('static', filename='painel-impressoras.js') }}"></script>
+<script src="{{ url_for('static', filename='painel-aparelhos.js') }}"></script>
+<script src="{{ url_for('static', filename='painel-comandos.js') }}"></script>
 {% endblock %}

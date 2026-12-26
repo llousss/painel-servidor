@@ -1,4 +1,4 @@
-"""Limpeza de zips de build e de logs de tarefas (tarefa 2 de docs/melhorias-painel.md).
+"""Limpeza de zips de build e de logs de tarefas.
 
 Rodar da raiz do repositório, com o Python da venv do painel:
     python -m unittest discover -s tests

@@ -607,7 +607,7 @@ def atencao(programas, banco, cfg, hist_erro=None):
                 elif comp.get('estado') == 'so_repositorio':
                     add('alerta' if desativado else 'erro', f'{o["nome"]} não existe no banco',
                         f'Só no repositório: o script existe, mas o objeto ainda não foi criado em {banco["banco"]}. '
-                        'Falta pedir a criação ao datacenter?', p['id'], 'abrir', o['nome'])
+                        'Falta pedir a criação ao DBA?', p['id'], 'abrir', o['nome'])
                 else:
                     add('alerta' if desativado else 'erro', f'{o["nome"]} não existe no banco',
                         f'{rot.capitalize()} catalogada em {p["nome"]}, mas não encontrada em {banco["banco"]}.', p['id'], 'abrir', o['nome'])
@@ -776,7 +776,7 @@ ROTULO_BASELINE = {'procedure': ('Procedure', 'a'), 'funcao': ('Função', 'a'),
 
 
 def ddl_tabela(nome, det):
-    """CREATE TABLE reconstruído de sys.columns/sys.indexes (como o baseline da etapa 01)."""
+    """CREATE TABLE reconstruído de sys.columns/sys.indexes."""
     esquema, _, tabela = nome.partition('.')
     alvo = f'[{esquema}].[{tabela}]'
     linhas = []
@@ -821,7 +821,7 @@ def texto_baseline(info, det, banco, quando=None):
     else:
         cab.append('-- Definição copiada de OBJECT_DEFINITION, sem mudanças.')
         corpo = (info['definicao'] or '').rstrip() + '\nGO\n'
-    cab.append('-- NÃO executar sem chamado: mudança no banco vai para o datacenter pelo fluxo da aba SQL.')
+    cab.append('-- NÃO executar sem chamado: mudança no banco vai para o DBA pelo fluxo da aba SQL.')
     return '\n'.join(cab) + '\nGO\n' + corpo
 
 
